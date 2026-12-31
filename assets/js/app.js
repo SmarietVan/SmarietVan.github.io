@@ -278,9 +278,37 @@ function mdToHtml(md) {
         .replace(/<img /g, '<img loading="lazy" ');
 }
 
+function renderMdHtml(el, md) {
+    el.innerHTML = mdToHtml(md);
+
+    el.querySelectorAll("li").forEach((li) => {
+        let textNode = null;
+        for (const n of li.childNodes) {
+            if (n.nodeType === 3 && n.nodeValue.trim()) { textNode = n; break; }
+            if (n.nodeType === 1 && n.tagName === "P") {
+                if (n.firstChild && n.firstChild.nodeType === 3) textNode = n.firstChild;
+                break;
+            }
+            if (n.nodeType === 1 && n.tagName !== "BR") break;
+        }
+        if (!textNode) return;
+
+        const m = /^([^：，。；\n]{2,24})：\s*/.exec(textNode.nodeValue);
+        if (!m) return;
+
+        const frag = document.createDocumentFragment();
+        const strong = document.createElement("strong");
+        strong.className = "md-lead";
+        strong.textContent = m[1] + "：";
+        frag.appendChild(strong);
+        frag.appendChild(document.createTextNode(textNode.nodeValue.slice(m[0].length)));
+        textNode.parentNode.replaceChild(frag, textNode);
+    });
+}
+
 function renderMd(el, md) {
     if (typeof marked !== "undefined") {
-        el.innerHTML = mdToHtml(md);
+        renderMdHtml(el, md);
         return;
     }
     if (renderMd._loading) { renderMd._queue.push([el, md]); return; }
@@ -289,7 +317,7 @@ function renderMd(el, md) {
     const s = document.createElement("script");
     s.src = "assets/js/marked.min.js";
     s.onload = () => {
-        renderMd._queue.forEach(([e, m]) => { e.innerHTML = mdToHtml(m); });
+        renderMd._queue.forEach(([e, m]) => renderMdHtml(e, m));
         renderMd._loading = false;
         renderMd._queue = [];
     };

@@ -122,24 +122,3 @@ function applySkin(skin) {
         window.scrollTo({ top: 0, behavior: "smooth" });
     });
 })();
-
-/* ---------- 轻量鼠标星光（触屏或减少动态效果时跳过） ---------- */
-(function initTrail() {
-    if (matchMedia("(hover: none)").matches || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const CHARS = ["✦", "✧", "·"];
-    let last = 0;
-
-    document.addEventListener("mousemove", (e) => {
-        const now = Date.now();
-        if (now - last < 130) return;
-        last = now;
-
-        const el = document.createElement("span");
-        el.className = "trail";
-        el.textContent = CHARS[Math.floor(Math.random() * CHARS.length)];
-        el.style.left = e.clientX + (Math.random() * 10 - 5) + "px";
-        el.style.top = e.clientY + (Math.random() * 10 - 5) + "px";
-        document.body.appendChild(el);
-        el.addEventListener("animationend", () => el.remove());
-    });
-})();

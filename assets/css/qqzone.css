@@ -1528,3 +1528,148 @@ body:not([data-page="home"]) .banner::before {
     .music-name { max-width: 78px; }
 }
 .mobile-menu a.mm-active { color: var(--accent); }
+
+/* ============================================================
+   无边框宽版布局（对齐顶栏/横幅/正文栅格）
+   ============================================================ */
+:root { --layout-max: 1280px; }
+.float-layer { display: none; }
+
+.post-detail.card {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0;
+    padding: 0 !important;
+    overflow: visible;
+}
+body[data-page="post"] .container.subpage { margin-bottom: 88px; }
+.pd-title { font-size: clamp(28px, 2.5vw, 38px); line-height: 1.28; letter-spacing: .01em; font-weight: 750; }
+.pd-meta {
+    margin: 18px 0 36px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--card-border);
+    font-size: 13px;
+    gap: 20px;
+    font-family: Consolas, "SFMono-Regular", system-ui, "PingFang SC", sans-serif;
+}
+.pd-content.md-body {
+    font-size: 17px;
+    line-height: var(--md-line-height, 1.8);
+    letter-spacing: .01em;
+    color: var(--card-text);
+    color: color-mix(in srgb, var(--card-text) 86%, var(--card-dim));
+}
+.md-body p { margin: 16px 0; }
+.md-body ul, .md-body ol { padding-left: 1.5em; margin: 20px 0; }
+.md-body li { margin: 12px 0; padding-left: 6px; }
+.md-body li > p { margin: 6px 0; }
+.md-body li::marker {
+    font-family: Consolas, "SFMono-Regular", monospace;
+    font-weight: 600;
+    font-size: .88em;
+    color: var(--accent);
+}
+.md-lead { color: var(--card-text); font-weight: 700; }
+.md-body h2 {
+    font-size: 24px;
+    line-height: 1.4;
+    margin: 44px 0 16px;
+    padding: 0 0 10px;
+    border-left: 0;
+    border-bottom: 1px solid var(--card-border);
+}
+.md-body h3 { font-size: 19px; margin: 32px 0 12px; padding-left: 0; border-left: 0; }
+.md-body blockquote { border-left-width: 2px; background: var(--card-bg); }
+.pd-tools { margin-top: 36px; }
+.pd-comments { margin-top: 48px; padding-top: 28px; border-top: 1px solid var(--card-border); }
+
+/* 主页：文章直接铺在画布上，用分隔线和留白分段 */
+.feed .post-card {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--card-border);
+    box-shadow: none;
+    border-radius: 0;
+    padding: 4px 0 30px;
+    margin-bottom: 0;
+}
+.feed .post-card + .post-card { padding-top: 30px; }
+.feed .post-card:hover { background: transparent; border-bottom-color: var(--card-dim); }
+.feed .skeleton-card { background: transparent; box-shadow: none; border: 0; border-bottom: 1px solid var(--card-border); }
+.post-card-title { font-size: 22px; margin-bottom: 12px; letter-spacing: .01em; }
+.post-summary { font-size: 15px; line-height: 1.8; opacity: .8; -webkit-line-clamp: 2; margin-bottom: 18px; }
+.post-card-foot { border-top: 0; padding-top: 0; }
+
+/* 主页侧栏：去盒子化 */
+.sidebar .card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    margin-bottom: 30px;
+    overflow: visible;
+}
+.sidebar .card-title {
+    padding: 0 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .1em;
+    color: var(--card-dim);
+}
+.sidebar .stat-card { border-bottom: 1px solid var(--card-border); padding-bottom: 20px; }
+.stat { padding: 4px 0; }
+.stat b { font-size: 27px; font-weight: 700; }
+.info-list { padding: 4px 0 0; }
+.info-list li { padding: 10px 0; border-bottom: 0; font-size: 13.5px; }
+.visit-metrics { padding: 14px 0 8px; gap: 14px; }
+.visit-metric { padding: 4px 0; text-align: left; background: transparent; border: 0; }
+.visit-metric b { font-size: 28px; }
+.footprint-links { justify-content: flex-start; padding: 4px 0 0; gap: 18px; }
+
+/* 日志列表页：去外层大盒子 */
+body[data-page="blog"] .container.subpage > .card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    overflow: visible;
+}
+body[data-page="blog"] .page-tabs { padding: 0; gap: 30px; border-bottom: 1px solid var(--card-border); }
+body[data-page="blog"] .ptab { padding: 14px 2px 16px; font-size: 15px; }
+body[data-page="blog"] .page-body { gap: 48px; }
+body[data-page="blog"] .page-main { padding: 22px 0 0; }
+body[data-page="blog"] .page-side { padding: 26px 0 0 28px; border-left: 1px solid var(--card-border); }
+body[data-page="blog"] .blog-entry { padding: 22px 0; }
+body[data-page="blog"] .blog-entry-title { font-size: 18px; }
+body[data-page="blog"] .blog-entry-summary { font-size: 14px; line-height: 1.8; margin-top: 10px; }
+
+@media (min-width: 861px) {
+    .topbar-inner { max-width: var(--layout-max); padding-left: 32px; padding-right: 32px; }
+    .banner-inner { max-width: var(--layout-max); padding-left: 32px; padding-right: 32px; }
+    .banner-owner { width: var(--layout-max); max-width: 100%; padding: 0 32px; }
+    .container { max-width: var(--layout-max); padding-left: 32px; padding-right: 32px; }
+    body[data-page="home"] .container { grid-template-columns: 250px minmax(0, 1fr); gap: 56px; }
+    body:not([data-page="home"]) .container.subpage { max-width: var(--layout-max); }
+    body[data-page="post"] .container.subpage { max-width: var(--layout-max); margin-top: 64px; }
+    .sidebar { position: sticky; top: 76px; }
+}
+
+@media (max-width: 860px) {
+    .container { padding-left: 18px; padding-right: 18px; }
+    body[data-page="post"] .container.subpage { margin: 30px auto 56px; padding: 0 20px; }
+    .banner-inner { padding-left: 16px; padding-right: 16px; }
+    .banner-owner { width: 100%; max-width: 100%; padding: 0 16px; }
+    .sidebar { position: static; }
+    .sidebar > .card { margin-bottom: 0; }
+    .feed .post-card { padding: 2px 0 24px; }
+    .feed .post-card + .post-card { padding-top: 24px; }
+    .post-card-title { font-size: 18.5px; }
+    .pd-title { font-size: 26px; }
+    .pd-meta { margin: 14px 0 26px; padding-bottom: 16px; gap: 8px 16px; font-size: 12px; }
+    .pd-content.md-body { font-size: 16px; letter-spacing: 0; }
+    .md-body li { margin: 10px 0; }
+    body[data-page="blog"] .page-body { gap: 20px; }
+    body[data-page="blog"] .page-main { padding: 18px 0 0; }
+    body[data-page="blog"] .page-side { padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--card-border); }
+}
