@@ -91,6 +91,7 @@
         try {
             resp = await fetch("https://api.github.com" + path, {
                 ...options,
+                cache: "no-store",
                 headers: {
                     Authorization: "Bearer " + (state.token || ""),
                     Accept: "application/vnd.github+json",
@@ -124,6 +125,7 @@
         let resp;
         try {
             resp = await fetch("https://api.github.com/user", {
+                cache: "no-store",
                 headers: {
                     Authorization: "Bearer " + token,
                     Accept: "application/vnd.github+json",
@@ -185,7 +187,8 @@
             treeItems.push({ path, mode: "100644", type: "blob", sha: null });
         }
 
-        for (let attempt = 0; attempt < 2; attempt++) {
+        const maxAttempts = 3;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
             const ref = await api(`${REPO_API}/git/ref/heads/${CFG.branch}`);
             const headSha = ref.object.sha;
             const headCommit = await api(`${REPO_API}/git/commits/${headSha}`);
@@ -204,7 +207,10 @@
                 });
                 return commit.sha;
             } catch (err) {
-                if (err.status === 422 && attempt === 0) continue;
+                if (err.status === 422 && attempt < maxAttempts - 1) {
+                    await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+                    continue;
+                }
                 throw err;
             }
         }
