@@ -26,6 +26,7 @@
         search: "",
         musicAudio: null,
         authConfig: { workerUrl: "" },
+        customCates: [],
     };
 
     const $ = (sel, root = document) => root.querySelector(sel);
@@ -282,15 +283,74 @@
         }
         await Promise.all(Array.from({ length: Math.min(6, state.indexFiles.length) }, worker));
         state.posts = results.filter(Boolean).sort((a, b) => b.time.localeCompare(a.time));
-        renderCateOptions();
+        renderCateMenu();
         renderPostList();
     }
 
-    function renderCateOptions() {
-        const cates = [...new Set(state.posts.map((p) => p.cate).filter(Boolean))];
-        if (!cates.includes("技术")) cates.unshift("技术");
-        if (!cates.includes("个人日记")) cates.push("个人日记");
-        $("#cateOptions").innerHTML = cates.map((c) => `<option value="${esc(c)}"></option>`).join("");
+    function loadCustomCates() {
+        try {
+            const arr = JSON.parse(localStorage.getItem("studio-custom-cates") || "[]");
+            return Array.isArray(arr) ? arr.filter((s) => typeof s === "string" && s.trim()) : [];
+        } catch { return []; }
+    }
+
+    function saveCustomCates(list) {
+        try { localStorage.setItem("studio-custom-cates", JSON.stringify(list)); } catch {}
+    }
+
+    function allCateNames() {
+        const set = new Set();
+        state.posts.forEach((p) => { if (p.cate) set.add(p.cate); });
+        (state.customCates || []).forEach((c) => set.add(c));
+        set.add("技术");
+        set.add("个人日记");
+        return [...set].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    }
+
+    function renderCateMenu() {
+        const menu = $("#cateMenu");
+        if (!menu) return;
+        const current = $("#fCate").value.trim();
+        const names = allCateNames();
+        const counts = {};
+        state.posts.forEach((p) => { counts[p.cate] = (counts[p.cate] || 0) + 1; });
+        menu.innerHTML = `
+            <div class="st-cate-new">
+                <input type="text" id="cateNewInput" placeholder="输入新分类名，回车添加" autocomplete="off">
+                <button type="button" id="cateNewBtn">添加</button>
+            </div>
+            <div class="st-cate-items">
+                ${names.map((name) => `
+                    <button type="button" class="st-cate-item ${name === current ? "active" : ""}" data-cate="${esc(name)}">
+                        <span>${esc(name)}</span><span class="st-cate-count">${counts[name] ? counts[name] + " 篇" : ""}</span>
+                    </button>`).join("")}
+            </div>`;
+    }
+
+    function openCateMenu() {
+        renderCateMenu();
+        $("#cateMenu").classList.remove("hidden");
+    }
+
+    function closeCateMenu() {
+        $("#cateMenu").classList.add("hidden");
+    }
+
+    function pickCategory(name) {
+        $("#fCate").value = name;
+        $("#fCate").dispatchEvent(new Event("input", { bubbles: true }));
+        closeCateMenu();
+    }
+
+    function createCategoryFromMenu() {
+        const input = $("#cateNewInput");
+        const name = input ? input.value.trim() : "";
+        if (!name) { toast("请输入新分类名称"); if (input) input.focus(); return; }
+        const custom = loadCustomCates();
+        if (!custom.includes(name)) { custom.push(name); saveCustomCates(custom); }
+        state.customCates = custom;
+        pickCategory(name);
+        toast("已选择新分类：" + name);
     }
 
     function renderPostList() {
@@ -540,7 +600,7 @@
             $("#fileHint").textContent = path + "（文件名保持不变）";
             $("#draftStatus").textContent = `已发布 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
             updatePendingBadge();
-            renderCateOptions();
+            renderCateMenu();
             renderPostList();
 
             const viewUrl = `post.html?id=${encodeURIComponent(id)}`;
@@ -1004,6 +1064,38 @@
 
     /* ---------- 事件绑定与启动 ---------- */
     function bindEvents() {
+        state.customCates = loadCustomCates();
+        renderCateMenu();
+
+        $("#cateToggleBtn").addEventListener("click", (e) => {
+            e.stopPropagation();
+            $("#cateMenu").classList.contains("hidden") ? openCateMenu() : closeCateMenu();
+        });
+        $("#fCate").addEventListener("click", () => openCateMenu());
+        $("#addCateBtn").addEventListener("click", (e) => {
+            e.stopPropagation();
+            openCateMenu();
+            const ni = $("#cateNewInput");
+            if (ni) ni.focus();
+        });
+        $("#cateMenu").addEventListener("click", (e) => {
+            e.stopPropagation();
+            const item = e.target.closest("[data-cate]");
+            if (item) { pickCategory(item.dataset.cate); return; }
+            if (e.target.closest("#cateNewBtn")) createCategoryFromMenu();
+        });
+        $("#cateMenu").addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && e.target.id === "cateNewInput") {
+                e.preventDefault();
+                createCategoryFromMenu();
+            } else if (e.key === "Escape") {
+                closeCateMenu();
+            }
+        });
+        document.addEventListener("click", (e) => {
+            if (!e.target.closest("#cateWrap") && !e.target.closest("#addCateBtn")) closeCateMenu();
+        });
+
         $("#githubLoginBtn").addEventListener("click", onGitHubLoginClick);
         $("#saveWorkerUrlBtn").addEventListener("click", () => {
             const norm = normalizeWorkerUrl($("#workerUrlInput").value);

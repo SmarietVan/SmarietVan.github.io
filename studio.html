@@ -8,7 +8,7 @@
     <title>写作后台 - Terminus</title>
     <script>try{var s=localStorage.getItem("qqzone-skin");if(s)document.documentElement.dataset.theme=s;}catch(e){}</script>
     <link rel="stylesheet" href="assets/css/qqzone.css?v=35">
-    <link rel="stylesheet" href="assets/css/studio.css?v=4">
+    <link rel="stylesheet" href="assets/css/studio.css?v=5">
 </head>
 <body>
 
@@ -94,8 +94,12 @@
         <div class="st-fields">
             <input type="text" id="fTitle" class="st-title-input" placeholder="文章标题">
             <div class="st-meta-row">
-                <label>分类 <input type="text" id="fCate" list="cateOptions" value="技术"></label>
-                <datalist id="cateOptions"></datalist>
+                <label class="st-cate-label">分类 <span class="st-cate-wrap" id="cateWrap">
+                    <input type="text" id="fCate" class="st-cate-input" value="技术" autocomplete="off" placeholder="选择或输入">
+                    <button type="button" id="cateToggleBtn" class="st-cate-toggle" aria-label="展开分类列表">▾</button>
+                    <span id="cateMenu" class="st-cate-menu hidden"></span>
+                </span></label>
+                <button type="button" id="addCateBtn" class="st-cate-add">＋ 新分类</button>
                 <label>时间 <input type="text" id="fTime" placeholder="YYYY-MM-DD HH:mm"></label>
                 <span class="st-file-hint" id="fileHint">发布时自动生成文件名</span>
             </div>
@@ -140,6 +144,6 @@
 <div id="toastBox" class="st-toast-box" aria-live="polite"></div>
 
 <script src="assets/js/marked.min.js"></script>
-<script src="assets/js/studio.js?v=4"></script>
+<script src="assets/js/studio.js?v=5"></script>
 </body>
 </html>
