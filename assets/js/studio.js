@@ -605,8 +605,8 @@
 
             const viewUrl = `post.html?id=${encodeURIComponent(id)}`;
             showPublishBanner(`
-                <span>已提交到 GitHub（commit <code>${esc(sha.slice(0, 7))}</code>，文章+索引+${queue.length} 张图片为单次提交）。Pages 部署约 20–60 秒后生效。</span>
-                <a href="${viewUrl}" target="_blank" rel="noopener">打开文章页 ↗</a>`);
+                <span>已提交到 GitHub（commit <code>${esc(sha.slice(0, 7))}</code>，单次提交）。Pages 部署约 20–60 秒后生效；已打开的主页标签切回时会自动拉新。</span>
+                <div class="banner-btns"><a href="index.html" target="_blank" rel="noopener">查看主页 ↗</a><a href="${viewUrl}" target="_blank" rel="noopener">打开文章页 ↗</a></div>`);
             toast("发布成功，已提交 GitHub");
         } catch (err) {
             await handleApiError(err);

@@ -877,6 +877,7 @@ const GhComments = {
    ============================================================ */
 const RepoPosts = {
     list: null,
+    loadedAt: 0,
 
     parseMd(filename, text) {
         const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);
@@ -904,17 +905,18 @@ const RepoPosts = {
     async load(force) {
         if (this.list && !force) return this.list;
         try {
-            const files = (await fetch("posts/index.json?t=" + Date.now()).then((r) => (r.ok ? r.json() : [])))
+            const files = (await fetch("posts/index.json?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])))
                 .filter((n) => n.endsWith(".md"));
             const results = await Promise.all(files.map(async (f) => {
-                const text = await fetch("posts/" + f).then((r) => (r.ok ? r.text() : null));
+                const text = await fetch("posts/" + f + "?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.text() : null));
                 if (text === null || !text.trim()) return null; // 索引里的幽灵条目：文件已不存在
                 return this.parseMd(f, text);
             }));
             this.list = results.filter(Boolean);
         } catch {
-            this.list = [];
+            this.list = this.list || [];
         }
+        this.loadedAt = Date.now();
         return this.list;
     },
 
@@ -930,17 +932,20 @@ function metaOf(id) { return Store.getMeta(id); }
 /* ============================================================
    主页：动态流
    ============================================================ */
-async function pageHome() {
+async function pageHome(opts = {}) {
+    const silent = !!opts.silent;
     const d = Store.data;
     document.getElementById("statAlbums").textContent = d.albums.filter((a) => !a.deleted && a.photos.length > 0).length;
 
     const feed = document.getElementById("feed");
-    feed.innerHTML = Array.from({ length: 3 }, () => `
-        <section class="card skeleton-card" aria-hidden="true">
-            <div class="sk-line w40"></div>
-            <div class="sk-line w75"></div>
-            <div class="sk-line w95"></div>
-        </section>`).join("");
+    if (!silent) {
+        feed.innerHTML = Array.from({ length: 3 }, () => `
+            <section class="card skeleton-card" aria-hidden="true">
+                <div class="sk-line w40"></div>
+                <div class="sk-line w75"></div>
+                <div class="sk-line w95"></div>
+            </section>`).join("");
+    }
 
     const posts = (await RepoPosts.load()).sort((a, b) => b.time.localeCompare(a.time));
     document.getElementById("statPosts").textContent = posts.length;
@@ -1590,4 +1595,14 @@ document.addEventListener("click", (e) => {
 
 window.addEventListener("popstate", () => {
     PJAX.go(location.pathname.split("/").pop() + location.search, false);
+});
+
+/* 主页标签切回前台时，距上次拉取超过 15 秒则静默拉取新文章（不闪骨架屏、不刷新整页、不影响音乐） */
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || document.body.dataset.page !== "home") return;
+    if (window.__homeSilentRefreshing) return;
+    if (!RepoPosts.loadedAt || Date.now() - RepoPosts.loadedAt < 15000) return;
+    window.__homeSilentRefreshing = true;
+    RepoPosts.list = null;
+    Promise.resolve(pageHome({ silent: true })).finally(() => { window.__homeSilentRefreshing = false; });
 });
