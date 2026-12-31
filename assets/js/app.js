@@ -331,6 +331,244 @@ function renderMd(el, md) {
 renderMd._loading = false;
 renderMd._queue = [];
 
+/* ---------- 正文图片查看器：弹出/弹回动效、滚轮缩放、拖拽平移、点空白关闭 ---------- */
+function initPostImageLightbox(container) {
+    if (!container || container.dataset.lightboxBound) return;
+    container.dataset.lightboxBound = "1";
+
+    const prepImgs = () => {
+        container.querySelectorAll("img").forEach((img) => {
+            if (!img.hasAttribute("tabindex")) img.tabIndex = 0;
+        });
+    };
+    prepImgs();
+
+    let active = null;
+
+    function open(srcImg) {
+        if (active || !srcImg) return;
+
+        const thumbRect = srcImg.getBoundingClientRect();
+        const natW = srcImg.naturalWidth || thumbRect.width || 800;
+        const natH = srcImg.naturalHeight || thumbRect.height || 600;
+        const fit = Math.min((window.innerWidth * 0.88) / natW, (window.innerHeight * 0.82) / natH);
+        const baseW = Math.max(120, Math.round(natW * fit));
+        const baseH = Math.max(80, Math.round(natH * fit));
+        const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        const overlay = document.createElement("div");
+        overlay.className = "md-lightbox";
+        overlay.setAttribute("role", "dialog");
+        overlay.setAttribute("aria-modal", "true");
+        overlay.setAttribute("aria-label", "图片预览");
+        overlay.innerHTML = `
+            <div class="md-lb-stage"><img class="md-lb-img" alt="" draggable="false"></div>
+            <button type="button" class="md-lb-close" aria-label="关闭预览">✕</button>
+            <div class="md-lb-bar">
+                <button type="button" class="md-lb-btn" data-zoom="out" aria-label="缩小">−</button>
+                <button type="button" class="md-lb-val" data-zoom="reset" title="恢复适应屏幕">100%</button>
+                <button type="button" class="md-lb-btn" data-zoom="in" aria-label="放大">＋</button>
+                <span class="md-lb-hint">滚轮缩放 · 拖动平移 · 点空白关闭</span>
+            </div>`;
+
+        const stage = overlay.querySelector(".md-lb-stage");
+        const lbImg = overlay.querySelector(".md-lb-img");
+        const valBtn = overlay.querySelector(".md-lb-val");
+        lbImg.src = srcImg.currentSrc || srcImg.src;
+        lbImg.alt = srcImg.alt || "";
+        lbImg.style.width = baseW + "px";
+        lbImg.style.height = baseH + "px";
+
+        const prevOverflow = document.body.style.overflow;
+        const prevPaddingRight = document.body.style.paddingRight;
+        const scrollbarW = window.innerWidth - document.documentElement.clientWidth;
+        document.body.style.overflow = "hidden";
+        if (scrollbarW > 0) document.body.style.paddingRight = scrollbarW + "px";
+        document.body.appendChild(overlay);
+
+        const state = { scale: 1, tx: 0, ty: 0, closing: false, cleaned: false };
+        let suppressClick = false;
+        let drag = null;
+
+        function applyTransform(smooth) {
+            lbImg.classList.toggle("no-anim", !smooth);
+            lbImg.classList.toggle("is-zoomed", state.scale > 1.01);
+            lbImg.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0) scale(${state.scale})`;
+            valBtn.textContent = Math.round(state.scale * 100) + "%";
+        }
+
+        function zoomAt(clientX, clientY, factor) {
+            const old = state.scale;
+            const next = Math.min(6, Math.max(0.4, old * factor));
+            if (Math.abs(next - old) < 0.0001) return;
+            const px = clientX - window.innerWidth / 2;
+            const py = clientY - window.innerHeight / 2;
+            state.tx = px - (px - state.tx) * (next / old);
+            state.ty = py - (py - state.ty) * (next / old);
+            state.scale = next;
+            applyTransform(true);
+        }
+
+        function resetZoom() {
+            state.scale = 1;
+            state.tx = 0;
+            state.ty = 0;
+            applyTransform(true);
+        }
+
+        function cleanup() {
+            if (state.cleaned) return;
+            state.cleaned = true;
+            overlay.remove();
+            document.body.style.overflow = prevOverflow;
+            document.body.style.paddingRight = prevPaddingRight;
+            document.removeEventListener("keydown", onKey, true);
+            if (window.__closeMdLightbox === closeFn) window.__closeMdLightbox = null;
+            active = null;
+            if (document.contains(srcImg)) srcImg.focus({ preventScroll: true });
+        }
+
+        function close(immediate) {
+            if (state.closing || state.cleaned) return;
+            state.closing = true;
+            document.removeEventListener("keydown", onKey, true);
+
+            if (immediate) { cleanup(); return; }
+
+            stage.getAnimations().forEach((a) => { try { a.finish(); } catch (_) {} });
+            const box = stage.getBoundingClientRect();
+            const tRect = srcImg.getBoundingClientRect();
+            const dx = (tRect.left + tRect.width / 2) - (box.left + box.width / 2);
+            const dy = (tRect.top + tRect.height / 2) - (box.top + box.height / 2);
+            const endScale = Math.max(0.04, tRect.width / (box.width || baseW));
+            const dur = reduceMotion ? 120 : 340;
+            const ease = reduceMotion ? "ease-out" : "cubic-bezier(.3, 1.18, .45, 1)";
+
+            lbImg.classList.add("no-anim");
+            const curTransform = lbImg.style.transform || "translate3d(0px, 0px, 0px) scale(1)";
+            const a1 = stage.animate([
+                { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
+                { transform: `translate(${dx}px, ${dy}px) scale(${endScale})`, opacity: 0.35 },
+            ], { duration: dur, easing: ease, fill: "forwards" });
+            lbImg.animate([
+                { transform: curTransform },
+                { transform: "translate3d(0px, 0px, 0px) scale(1)" },
+            ], { duration: dur, easing: "ease-out", fill: "forwards" });
+            overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
+                duration: reduceMotion ? 120 : 240, easing: "ease-in", fill: "forwards",
+            });
+            a1.finished.then(cleanup).catch(cleanup);
+        }
+
+        const closeFn = (immediate) => close(!!immediate);
+        active = { close: closeFn };
+        window.__closeMdLightbox = closeFn;
+
+        function onKey(e) {
+            if (e.key === "Escape") { e.preventDefault(); close(false); }
+            else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1.2); }
+            else if (e.key === "-") { e.preventDefault(); zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1 / 1.2); }
+            else if (e.key === "0") { e.preventDefault(); resetZoom(); }
+        }
+        document.addEventListener("keydown", onKey, true);
+
+        overlay.addEventListener("wheel", (e) => {
+            e.preventDefault();
+            const d = Math.max(-160, Math.min(160, e.deltaY));
+            zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.0022));
+        }, { passive: false });
+
+        overlay.addEventListener("click", (e) => {
+            if (suppressClick) { suppressClick = false; return; }
+            if (e.target === overlay || e.target === stage) close(false);
+        });
+
+        overlay.querySelector(".md-lb-close").addEventListener("click", (e) => {
+            e.stopPropagation();
+            close(false);
+        });
+
+        const bar = overlay.querySelector(".md-lb-bar");
+        bar.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const btn = e.target.closest("[data-zoom]");
+            if (!btn) return;
+            if (btn.dataset.zoom === "in") zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1.25);
+            else if (btn.dataset.zoom === "out") zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1 / 1.25);
+            else resetZoom();
+        });
+
+        lbImg.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            if (state.scale > 1.05) resetZoom();
+            else zoomAt(e.clientX, e.clientY, 2);
+        });
+
+        lbImg.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            drag = {
+                id: e.pointerId,
+                offX: e.clientX - state.tx,
+                offY: e.clientY - state.ty,
+                startX: e.clientX,
+                startY: e.clientY,
+                moved: false,
+            };
+            try { lbImg.setPointerCapture(e.pointerId); } catch (_) {}
+            lbImg.classList.add("dragging", "no-anim");
+        });
+
+        lbImg.addEventListener("pointermove", (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) drag.moved = true;
+            if (!drag.moved) return;
+            state.tx = e.clientX - drag.offX;
+            state.ty = e.clientY - drag.offY;
+            applyTransform(false);
+        });
+
+        const endDrag = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            try { lbImg.releasePointerCapture(e.pointerId); } catch (_) {}
+            lbImg.classList.remove("dragging");
+            if (drag.moved) suppressClick = true;
+            drag = null;
+            applyTransform(true);
+        };
+        lbImg.addEventListener("pointerup", endDrag);
+        lbImg.addEventListener("pointercancel", endDrag);
+
+        /* 从缩略图位置弹出 */
+        const box = stage.getBoundingClientRect();
+        const dx = (thumbRect.left + thumbRect.width / 2) - (box.left + box.width / 2);
+        const dy = (thumbRect.top + thumbRect.height / 2) - (box.top + box.height / 2);
+        const startScale = Math.max(0.04, thumbRect.width / (box.width || baseW));
+        overlay.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: reduceMotion ? 100 : 220, easing: "ease-out",
+        });
+        if (!reduceMotion) {
+            stage.animate([
+                { transform: `translate(${dx}px, ${dy}px) scale(${startScale})`, opacity: 0.7 },
+                { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
+            ], { duration: 420, easing: "cubic-bezier(.2, 1.3, .32, 1)" });
+        }
+        applyTransform(false);
+        overlay.querySelector(".md-lb-close").focus({ preventScroll: true });
+    }
+
+    container.addEventListener("click", (e) => {
+        const img = e.target.closest("img");
+        if (img && container.contains(img)) open(img);
+    });
+    container.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target.tagName === "IMG") {
+            e.preventDefault();
+            open(e.target);
+        }
+    });
+}
+
 /* Markdown → 纯文本（摘要用，去掉格式符号） */
 function stripMd(s) {
     return s
@@ -517,32 +755,16 @@ const SiteCfg = {
         /* 顶部横幅背景 */
         const banner = document.querySelector(".banner");
         if (banner) {
-            let media = banner.querySelector(".banner-media");
-            if (!media) {
-                media = document.createElement("div");
-                media.className = "banner-media";
-                media.setAttribute("aria-hidden", "true");
-                banner.prepend(media);
-            }
-            ["banner-blur", "banner-sharp"].forEach((cls) => {
-                if (!media.querySelector("." + cls)) {
-                    const layer = document.createElement("div");
-                    layer.className = cls;
-                    media.appendChild(layer);
-                }
-            });
             const b = c.banner || { mode: "theme" };
             banner.style.backgroundImage = "";
             banner.style.backgroundColor = "";
             if (b.mode === "color" && b.color) {
-                banner.style.setProperty("--banner-src", "none");
                 banner.style.backgroundImage = "none";
                 banner.style.backgroundColor = b.color;
             } else if (b.mode === "image" && b.image) {
-                banner.style.setProperty("--banner-src", `url("${new URL(b.image, document.baseURI).href}")`);
-            } else {
-                banner.style.setProperty("--banner-src", "none");
+                banner.style.backgroundImage = `url("${b.image}")`;
             }
+            banner.style.backgroundPosition = b.position || "";
         }
         /* 页面背景：theme 模式跟随皮肤 */
         const bg = c.pageBg || { mode: "theme" };
@@ -1314,6 +1536,7 @@ async function pagePost() {
         });
 
         renderMd(document.getElementById("pdContent"), post.content);
+        initPostImageLightbox(document.getElementById("pdContent"));
 
         const delBtn = document.getElementById("pdDelete");
         if (delBtn) {
@@ -2072,6 +2295,7 @@ const PJAX = {
     KEEP: ["header.topbar", ".float-layer", ".back-top", ".mobile-menu"],
 
     async go(url, push = true) {
+        if (window.__closeMdLightbox) window.__closeMdLightbox(true);
         try {
             const html = await fetch(url).then((r) => {
                 if (!r.ok) throw new Error("http " + r.status);
