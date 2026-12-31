@@ -25,12 +25,7 @@ const Store = (function () {
                 "2025-01-03-post-3": { views: 256, likes: 0, comments: [] },
             },
             cates: ["个人日记", "技术"],
-            albums: [
-                { id: "a1", name: "项目一", lock: true, deleted: false, photos: [] },
-                { id: "a2", name: "项目二", lock: false, deleted: false, photos: [] },
-                { id: "a3", name: "项目三", lock: false, deleted: false, photos: [] },
-                { id: "a4", name: "说说和日志相册", lock: true, deleted: false, photos: [] },
-            ],
+            albums: [],
             msgs: [
                 { id: "m1", name: "热心访客", text: "踩踩～空间不错，记得回踩哦！", time: "2025-01-05 20:00" },
             ],

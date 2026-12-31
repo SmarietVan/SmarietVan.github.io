@@ -3,20 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="only light">
-    <title>相册 - SmarietVan的空间</title>
-    <link rel="stylesheet" href="assets/css/qqzone.css?v=18">
+    <meta name="color-scheme" content="dark">
+    <script>try{var s=localStorage.getItem("qqzone-skin");if(s)document.documentElement.dataset.theme=s;}catch(e){}</script>
+    <title>相册 - Terminus</title>
+    <link rel="preload" as="image" href="assets/img/bg/banner-mu85jc6o.png">
+    <link rel="stylesheet" href="assets/css/qqzone.css?v=24">
 </head>
 <body data-page="album">
 
 <header class="topbar">
     <div class="topbar-inner">
-        <a class="logo" href="index.html"><span class="logo-star">★</span> SmarietVan的空间</a>
+        <a class="logo" href="index.html"><span class="logo-star">★</span> Terminus</a>
         <nav class="topnav">
             <a href="index.html" class="topnav-item">我的主页</a>
             <a href="blog.html" class="topnav-item">日志</a>
             <a href="album.html" class="topnav-item active">相册</a>
-            <div class="topnav-item dress" id="dressBtn">装扮 ▾
+            <a href="music.html" class="topnav-item">音乐盒</a>
+            <div class="topnav-item dress" id="dressBtn" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false">装扮 ▾
                 <div class="skin-panel hidden" id="skinPanel">
                     <button data-skin="starry" class="skin-option">星空蓝</button>
                     <button data-skin="pink" class="skin-option">樱花粉</button>
@@ -32,22 +35,20 @@
                 <span class="music-name" id="musicName">背景音乐</span>
                 <audio id="bgm" loop></audio>
             </div>
-            <input class="search" type="text" placeholder="用户/游戏/动态">
-            <img class="topbar-avatar" src="https://github.com/SmarietVan.png" alt="avatar">
-            <span class="topbar-nick">SmarietVan</span>
-            <span class="diamond" title="黄钻贵族">💎</span>
+            <a class="topbar-avatar-link" href="https://github.com/SmarietVan" target="_blank" rel="noopener" title="GitHub"><img class="topbar-avatar" src="https://github.com/SmarietVan.png" alt="avatar"></a>
+            <span class="topbar-nick">老贝</span>
         </div>
     </div>
 </header>
 
-<div class="banner">
+<div class="banner" style="background-image:url('assets/img/bg/banner-mu85jc6o.png')">
     <div class="banner-inner">
-        <h1 class="space-name">SmarietVan的空间 <span class="badge lv">LV7</span> <span class="badge gh">GitHub</span></h1>
-        <p class="space-url">https://smarietvan.github.io</p>
+        <h1 class="space-name">Terminus <span class="badge lv">LV7</span> <span class="badge gh">GitHub</span></h1>
+        <p class="space-url">游戏 / 传感器开发 · 工具链、数据系统与创作记录</p>
     </div>
     <div class="banner-owner">
         <img class="owner-avatar" src="https://github.com/SmarietVan.png" alt="头像">
-        <span class="owner-nick">SmarietVan</span>
+        <span class="owner-nick">老贝</span>
         <a class="follow-btn" href="https://github.com/SmarietVan" target="_blank" rel="noopener">＋ Follow</a>
     </div>
 </div>
@@ -74,7 +75,7 @@
     </section>
 </div>
 
-<footer class="footer">© 2025 SmarietVan的空间 · Powered by GitHub Pages · 欢迎下次光临 (◕‿◕)</footer>
+<footer class="footer">© 2025–2026 Terminus · Powered by GitHub Pages · 欢迎下次光临 (◕‿◕)</footer>
 
 <button class="back-top hidden" id="backTop">︿</button>
 
@@ -84,8 +85,8 @@
 </div>
 
 <input type="file" id="filePicker" accept="image/*" multiple hidden>
-<script src="assets/js/store.js?v=18"></script>
-<script src="assets/js/qqzone.js?v=18"></script>
-<script src="assets/js/app.js?v=18"></script>
+<script src="assets/js/store.js?v=24"></script>
+<script src="assets/js/qqzone.js?v=24"></script>
+<script src="assets/js/app.js?v=24"></script>
 </body>
 </html>

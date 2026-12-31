@@ -451,7 +451,8 @@ const SiteCfg = {
         this.apply();
     },
 
-    nick() { return (this.data && this.data.ownerNick) || "SmarietVan"; },
+    nick() { return (this.data && this.data.ownerNick) || "老贝"; },
+    spaceName() { return (this.data && this.data.spaceName) || "Terminus"; },
 
     apply() {
         const c = this.data;
@@ -466,7 +467,8 @@ const SiteCfg = {
             document.querySelectorAll(".logo").forEach((el) => {
                 el.innerHTML = `<span class="logo-star">★</span> ${esc(c.spaceName)}`;
             });
-            document.title = document.title.replace("SmarietVan的空间", c.spaceName);
+            const prefix = /^(.*?) - /.exec(document.title);
+            document.title = (prefix ? prefix[1] + " - " : "") + c.spaceName;
         }
         if (c.ownerNick) {
             document.querySelectorAll(".owner-nick, .topbar-nick, .post-name").forEach((el) => {
@@ -486,30 +488,36 @@ const SiteCfg = {
         }
         /* 顶部横幅背景 */
         const banner = document.querySelector(".banner");
-        if (banner && c.banner) {
-            if (c.banner.mode === "color" && c.banner.color) {
-                banner.style.background = c.banner.color;
-            } else if (c.banner.mode === "image" && c.banner.image) {
-                banner.style.background = `url("${c.banner.image}") center/cover no-repeat`;
+        if (banner) {
+            const b = c.banner || { mode: "theme" };
+            banner.style.backgroundImage = "";
+            banner.style.backgroundColor = "";
+            if (b.mode === "color" && b.color) {
+                banner.style.backgroundImage = "none";
+                banner.style.backgroundColor = b.color;
+            } else if (b.mode === "image" && b.image) {
+                banner.style.backgroundImage = `url("${b.image}")`;
             }
+            banner.style.backgroundPosition = b.position || "";
         }
-        /* 页面背景 */
-        if (c.pageBg) {
-            if (c.pageBg.mode === "color" && c.pageBg.color) {
-                document.body.style.background = c.pageBg.color;
-            } else if (c.pageBg.mode === "image" && c.pageBg.image) {
-                document.body.style.background = `url("${c.pageBg.image}") center/cover fixed no-repeat`;
-            }
+        /* 页面背景：theme 模式跟随皮肤 */
+        const bg = c.pageBg || { mode: "theme" };
+        document.body.style.backgroundColor = "";
+        document.body.style.backgroundImage = "";
+        if (bg.mode === "color" && bg.color) {
+            document.body.style.backgroundColor = bg.color;
+        } else if (bg.mode === "image" && bg.image) {
+            document.body.style.backgroundImage = `url("${bg.image}")`;
+            document.body.style.backgroundSize = "cover";
+            document.body.style.backgroundPosition = "center";
+            document.body.style.backgroundAttachment = "fixed";
         }
-        /* 正文行高 */
-        if (c.lineHeight) {
-            let st = document.getElementById("mdLhStyle");
-            if (!st) {
-                st = document.createElement("style");
-                st.id = "mdLhStyle";
-                document.head.appendChild(st);
-            }
-            st.textContent = `.md-body, .md-body li, .md-body li > p { line-height: ${c.lineHeight} !important; }`;
+        /* 正文行高：只覆盖变量，不干扰代码块 */
+        const lh = Number.parseFloat(c.lineHeight);
+        if (lh >= 1.35 && lh <= 2.2) {
+            document.documentElement.style.setProperty("--md-line-height", String(lh));
+        } else {
+            document.documentElement.style.removeProperty("--md-line-height");
         }
     },
 };
@@ -666,50 +674,50 @@ function metaOf(id) { return Store.getMeta(id); }
    ============================================================ */
 async function pageHome() {
     const d = Store.data;
-    document.getElementById("statAlbums").textContent = d.albums.filter((a) => !a.deleted).length;
+    document.getElementById("statAlbums").textContent = d.albums.filter((a) => !a.deleted && a.photos.length > 0).length;
 
     const feed = document.getElementById("feed");
-    feed.innerHTML = `<section class="card"><div class="feed-empty">正在读取日志……</div></section>`;
+    feed.innerHTML = Array.from({ length: 3 }, () => `
+        <section class="card skeleton-card" aria-hidden="true">
+            <div class="sk-line w40"></div>
+            <div class="sk-line w75"></div>
+            <div class="sk-line w95"></div>
+        </section>`).join("");
 
     const posts = (await RepoPosts.load()).sort((a, b) => b.time.localeCompare(a.time));
     document.getElementById("statPosts").textContent = posts.length;
 
     if (!posts.length) {
-        feed.innerHTML = `<section class="card"><div class="feed-empty">还没有动态，去 <a href="editor.html">写一篇日志</a> 吧～</div></section>`;
+        feed.innerHTML = `<section class="card"><div class="feed-empty">暂时还没有公开日志，欢迎去 <a href="https://github.com/SmarietVan" target="_blank" rel="noopener">GitHub</a> 看看。</div></section>`;
         return;
     }
 
     feed.innerHTML = posts.map((p) => {
         const plain = stripMd(p.content);
-        const excerpt = esc(plain.slice(0, 140)) + (plain.length > 140 ? "……" : "");
+        const excerpt = plain.slice(0, 180);
+        const readMin = Math.max(1, Math.ceil(plain.length / 420));
+        const href = `post.html?id=${encodeURIComponent(p.id)}`;
         return `
-        <article class="card post" data-id="${esc(p.id)}">
-            <header class="post-head">
-                <img class="post-avatar" src="https://github.com/SmarietVan.png" alt="">
-                <div class="post-meta">
-                    <div class="post-name">SmarietVan</div>
-                    <div class="post-time">${esc(fmtTime(p.time))}</div>
+        <article class="card post-card" data-id="${esc(p.id)}">
+            <div class="post-card-meta">
+                <span class="post-cate">${esc(p.cate)}</span>
+                <time>${esc(fmtTime(p.time))}</time>
+                <span>约 ${readMin} 分钟</span>
+            </div>
+            <h2 class="post-card-title"><a href="${href}">${esc(p.title)}</a></h2>
+            <p class="post-summary">${esc(excerpt)}</p>
+            <div class="post-card-foot">
+                <a class="post-cmt-link" href="${href}#comments">评论需审核后展示</a>
+                <div class="post-card-actions">
+                    <button type="button" class="post-action share-btn">分享</button>
+                    <a class="post-read-more" href="${href}">阅读全文 →</a>
                 </div>
-            </header>
-            <div class="post-content">
-                <a class="post-title-link" href="post.html?id=${encodeURIComponent(p.id)}">${esc(p.title)}</a><br>
-                ${excerpt}${p.content.length > 140 ? ` <a href="post.html?id=${encodeURIComponent(p.id)}">全文»</a>` : ""}
             </div>
-            <div class="post-source">📱 来自 GitHub Pages · 分类：${esc(p.cate)}</div>
-            <div class="post-foot">
-                <span class="views">💬 评论需审核后显示</span>
-                <span class="actions">
-                    <a class="act" href="post.html?id=${encodeURIComponent(p.id)}#comments" title="评论">💬</a>
-                    <button class="act share-btn" title="分享">↗</button>
-                </span>
-            </div>
-            <a class="comment-box comment-entry" href="post.html?id=${encodeURIComponent(p.id)}#comments">💬 来评论区坐坐（GitHub 账号评论）</a>
         </article>`;
     }).join("");
 
-    feed.querySelectorAll(".post").forEach((el) => {
+    feed.querySelectorAll(".post-card").forEach((el) => {
         const id = el.dataset.id;
-
         el.querySelector(".share-btn").addEventListener("click", () => {
             const url = location.origin + location.pathname.replace(/[^/]*$/, "") + "post.html?id=" + encodeURIComponent(id);
             (navigator.clipboard?.writeText(url) || Promise.reject())
@@ -755,7 +763,7 @@ async function pageBlog() {
         posts = posts.filter(visible).sort((a, b) => b.time.localeCompare(a.time));
 
         if (!posts.length) {
-            listEl.innerHTML = `<div class="empty-state">这里空空如也，快 <a href="editor.html">写日志</a> 吧</div>`;
+            listEl.innerHTML = `<div class="empty-state">${tab === "private" ? "还没有私密日记" : "这里暂时还没有公开日志"}</div>`;
             return;
         }
         listEl.innerHTML = posts.map((p) => {
@@ -768,7 +776,7 @@ async function pageBlog() {
             return `
             <li class="blog-entry">
                 <a class="blog-entry-title" href="post.html?id=${encodeURIComponent(p.id)}">${p.priv ? "🔒 " : ""}${esc(p.title)}</a>
-                <p class="blog-entry-summary">${esc(plain.slice(0, 90))}${plain.length > 90 ? "……" : ""}</p>
+                <p class="blog-entry-summary">${esc(plain.slice(0, 200))}</p>
                 <div class="blog-entry-meta">
                     <span>${esc(p.time)}</span>
                     <span>分类：${esc(p.cate)}</span>
@@ -1210,7 +1218,7 @@ async function pagePost() {
 
     const isRepo = !!post.repo;
     const meta = metaOf(id);
-    document.title = post.title + " - SmarietVan的空间";
+    document.title = post.title + " - " + SiteCfg.spaceName();
 
     const loggedIn = isRepo ? await Session.check() : true;
 
@@ -1348,13 +1356,15 @@ function pickPhotos(onDone) {
     picker.click();
 }
 
-function pageAlbum() {
+async function pageAlbum() {
     const grid = document.getElementById("albumGrid");
+    const isOwner = Session.ready ? await Session.check() : false;
+    if (isOwner) document.documentElement.classList.add("owner");
 
     function render() {
-        const albums = Store.data.albums.filter((a) => !a.deleted);
+        const albums = Store.data.albums.filter((a) => !a.deleted && (isOwner || a.photos.length > 0));
         if (!albums.length) {
-            grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">还没有相册，点「创建相册」建一个吧</div>`;
+            grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${isOwner ? "还没有相册，点上方「创建相册」建一个吧" : "相册还在整理中，欢迎先去 <a href=\"blog.html\">日志</a> 坐坐"}</div>`;
             return;
         }
         grid.innerHTML = albums.map((a) => {
@@ -1464,7 +1474,7 @@ function pageAlbumView() {
     }
 
     document.getElementById("albumName").textContent = album.name + (album.lock ? " 🔒" : "");
-    document.title = album.name + " - 相册 - SmarietVan的空间";
+    document.title = album.name + " - 相册 - " + SiteCfg.spaceName();
 
     const lb = document.getElementById("lightbox");
     let currentPhotoId = null;
@@ -1843,6 +1853,7 @@ async function pageSettings() {
             <select id="setLineHeight" class="ed-select" style="display:block">
                 <option value="1.5" ${c.lineHeight === "1.5" ? "selected" : ""}>紧凑（1.5）</option>
                 <option value="1.65" ${!c.lineHeight || c.lineHeight === "1.65" ? "selected" : ""}>标准（1.65）</option>
+                <option value="1.7" ${c.lineHeight === "1.7" ? "selected" : ""}>舒适（1.7）</option>
                 <option value="1.8" ${c.lineHeight === "1.8" ? "selected" : ""}>舒适（1.8）</option>
                 <option value="2" ${c.lineHeight === "2" ? "selected" : ""}>宽松（2.0）</option>
             </select>
@@ -1896,7 +1907,7 @@ async function pageSettings() {
             ownerNick: document.getElementById("setNick").value.trim() || "SmarietVan",
             profile: document.getElementById("setProfile").value.split("\n").map((s) => s.trim()).filter(Boolean),
             lineHeight: document.getElementById("setLineHeight").value,
-            banner: { mode: box.querySelector('input[name=bannerMode]:checked').value, color: box.querySelectorAll(".set-color")[0].value, image: (c.banner && c.banner.image) || "" },
+            banner: { mode: box.querySelector('input[name=bannerMode]:checked').value, color: box.querySelectorAll(".set-color")[0].value, image: (c.banner && c.banner.image) || "", position: (c.banner && c.banner.position) || "center 20%" },
             pageBg: { mode: box.querySelector('input[name=pageBgMode]:checked').value, color: box.querySelectorAll(".set-color")[1].value, image: (c.pageBg && c.pageBg.image) || "" },
         };
 
@@ -1924,10 +1935,10 @@ Session.init();
 Player.init();
 SiteCfg.load();
 
-/* 顶栏注入「音乐盒」导航 */
+/* 顶栏注入「音乐盒」导航（兼容旧缓存页面） */
 (function initNavInject() {
     const dress = document.querySelector(".dress");
-    if (!dress) return;
+    if (!dress || dress.parentElement.querySelector('a[href="music.html"]')) return;
     const a = document.createElement("a");
     a.className = "topnav-item" + (document.body.dataset.page === "music" ? " active" : "");
     a.href = "music.html";
@@ -1942,10 +1953,11 @@ SiteCfg.load();
 })();
 
 /* 页脚站长入口（换设备从这里登录） */
-(function initOwnerEntry() {
+function initOwnerEntry() {
     const f = document.querySelector(".footer");
-    if (!f) return;
+    if (!f || f.querySelector("[data-owner-entry]")) return;
     const a = document.createElement("a");
+    a.setAttribute("data-owner-entry", "");
     a.href = "editor.html";
     a.textContent = "站长入口";
     a.style.cssText = "margin-left:12px;opacity:.6";
@@ -1962,7 +1974,7 @@ SiteCfg.load();
     set.className = "owner-only";
     set.style.cssText = "margin-left:12px";
     f.appendChild(set);
-})();
+}
 
 /* ---------- 顶栏音乐上传按钮 → 音乐盒（站长） ---------- */
 (function initMusicUpload() {
@@ -1992,6 +2004,19 @@ const App = {
         }[document.body.dataset.page];
         if (fn) fn();
         if (SiteCfg.data) SiteCfg.apply();
+
+        const navMap = {
+            home: "index.html", blog: "blog.html", post: "blog.html", editor: "blog.html",
+            album: "album.html", "album-view": "album.html", music: "music.html",
+        };
+        const activeHref = navMap[document.body.dataset.page] || "";
+        document.querySelectorAll(".topnav a.topnav-item").forEach((a) => {
+            a.classList.toggle("active", a.getAttribute("href") === activeHref);
+        });
+        document.querySelectorAll(".mobile-menu a").forEach((a) => {
+            a.classList.toggle("mm-active", a.getAttribute("href") === activeHref);
+        });
+        initOwnerEntry();
     },
 };
 App.initPage();
@@ -2000,7 +2025,7 @@ App.initPage();
    PJAX 站内跳转：只替换内容区，顶栏和播放器不刷新，音乐不断
    ============================================================ */
 const PJAX = {
-    KEEP: ["header.topbar", ".float-layer", ".back-top"],
+    KEEP: ["header.topbar", ".float-layer", ".back-top", ".mobile-menu"],
 
     async go(url, push = true) {
         try {

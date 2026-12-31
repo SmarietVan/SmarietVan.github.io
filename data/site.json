@@ -13,9 +13,9 @@
     "image": "assets/img/bg/banner-mu85jc6o.png"
   },
   "pageBg": {
-    "mode": "color",
-    "color": "#454545",
+    "mode": "theme",
+    "color": "#11151d",
     "image": ""
   },
-  "lineHeight": "1.2"
+  "lineHeight": "1.7"
 }
