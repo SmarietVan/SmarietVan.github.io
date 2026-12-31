@@ -1076,6 +1076,21 @@
             if (e.target.files.length) uploadTracks(e.target.files);
         });
 
+        const skinSel = $("#studioSkinSelect");
+        if (skinSel) {
+            skinSel.value = document.documentElement.dataset.theme || "starry";
+            skinSel.addEventListener("change", () => {
+                document.documentElement.dataset.theme = skinSel.value;
+                localStorage.setItem("qqzone-skin", skinSel.value);
+            });
+        }
+        window.addEventListener("storage", (e) => {
+            if (e.key === "qqzone-skin" && e.newValue) {
+                document.documentElement.dataset.theme = e.newValue;
+                if (skinSel) skinSel.value = e.newValue;
+            }
+        });
+
         window.addEventListener("beforeunload", (e) => {
             if (state.ed && state.ed.dirty) {
                 writeDraft(false);

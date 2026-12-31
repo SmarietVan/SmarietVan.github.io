@@ -1,12 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="starry">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="dark">
     <meta name="robots" content="noindex, nofollow">
     <title>写作后台 - Terminus</title>
-    <link rel="stylesheet" href="assets/css/studio.css?v=3">
+    <script>try{var s=localStorage.getItem("qqzone-skin");if(s)document.documentElement.dataset.theme=s;}catch(e){}</script>
+    <link rel="stylesheet" href="assets/css/qqzone.css?v=35">
+    <link rel="stylesheet" href="assets/css/studio.css?v=4">
 </head>
 <body>
 
@@ -21,6 +23,12 @@
         </nav>
     </div>
     <div class="st-top-right">
+        <label class="st-skin-wrap">皮肤 <select id="studioSkinSelect">
+            <option value="starry">星空蓝</option>
+            <option value="pink">樱花粉</option>
+            <option value="cool">炫酷黑</option>
+            <option value="green">清新绿</option>
+        </select></label>
         <a class="st-site-link" href="index.html" target="_blank" rel="noopener">查看公开站点 ↗</a>
         <span id="authBadge" class="st-auth-badge hidden"></span>
         <button id="logoutBtn" class="st-btn st-btn-ghost hidden" type="button">退出登录</button>
@@ -132,6 +140,6 @@
 <div id="toastBox" class="st-toast-box" aria-live="polite"></div>
 
 <script src="assets/js/marked.min.js"></script>
-<script src="assets/js/studio.js?v=2"></script>
+<script src="assets/js/studio.js?v=3"></script>
 </body>
 </html>
