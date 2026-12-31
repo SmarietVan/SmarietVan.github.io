@@ -539,6 +539,32 @@
         if (previewOn) renderPreview();
     }
 
+    /* ---------- 静态 SEO 页面与 sitemap 同步（与仓库同一次原子提交） ---------- */
+    async function fetchRepoText(path) {
+        const data = await api(`${REPO_API}/contents/${encodePath(path)}?ref=${CFG.branch}`);
+        return b64ToUtf8(data.content);
+    }
+
+    function renderStaticBodyHtml(md) {
+        const html = typeof marked !== "undefined" ? marked.parse(md || "", { breaks: true, gfm: true }) : escapeHtmlText(md || "");
+        return html.replace(/<li>([^<：，。；\n]{2,24})：/g, '<li><strong class="md-lead">$1：</strong>');
+    }
+
+    async function buildStaticBundleFiles(posts) {
+        if (typeof PageTemplates === "undefined") throw new Error("页面模板模块未加载，请刷新后台页面");
+        const [curIndexHtml, curBlogHtml] = await Promise.all([
+            fetchRepoText("index.html"),
+            fetchRepoText("blog.html"),
+        ]);
+        const injected = PageTemplates.injectStaticLists(curIndexHtml, curBlogHtml, posts);
+        return {
+            "index.html": injected.indexHtml,
+            "blog.html": injected.blogHtml,
+            "sitemap.xml": PageTemplates.buildSitemap(posts),
+            "robots.txt": PageTemplates.robotsTxt(),
+        };
+    }
+
     /* ---------- 发布与删除（单次提交） ---------- */
     function showPublishBanner(html, isError = false) {
         const b = $("#publishBanner");
@@ -565,17 +591,29 @@
             ? [...state.indexFiles]
             : [...state.indexFiles, filename];
 
+        const entry = { id, filename, path, title, cate, time, content: content.trim() };
+        const nextPosts = ed.isExisting
+            ? state.posts.map((p) => (p.id === id ? entry : p))
+            : [entry, ...state.posts];
+
         const queue = state.imageQueues.get(ed.draftKey) || [];
         const binaryFiles = {};
         queue.forEach((img) => { binaryFiles[img.path] = img.base64; });
-        const textFiles = {
-            [path]: buildMarkdown({ title, cate, time, content }),
-            "posts/index.json": JSON.stringify(nextIndex, null, 2),
-        };
 
         state.publishing = true;
-        setBusy(true, "正在提交…");
+        setBusy(true, "正在生成静态页…");
         try {
+            const staticFiles = await buildStaticBundleFiles(nextPosts);
+            const textFiles = {
+                [path]: buildMarkdown({ title, cate, time, content }),
+                [PageTemplates.postPath(id)]: PageTemplates.renderArticlePage({
+                    id, title, cate, time, content: content.trim(),
+                    bodyHtml: renderStaticBodyHtml(content),
+                }),
+                "posts/index.json": JSON.stringify(nextIndex, null, 2),
+                ...staticFiles,
+            };
+            setBusy(true, "正在提交…");
             const sha = await commitChanges({
                 textFiles,
                 binaryFiles,
@@ -587,15 +625,7 @@
             state.imageQueues.delete(ed.draftKey);
             state.indexFiles = nextIndex;
 
-            const entry = { id, filename, path, title, cate, time, content: content.trim() };
-            if (ed.isExisting) {
-                const idx = state.posts.findIndex((p) => p.id === id);
-                if (idx >= 0) state.posts[idx] = entry;
-                else state.posts.unshift(entry);
-            } else {
-                state.posts.unshift(entry);
-            }
-            state.posts.sort((a, b) => b.time.localeCompare(a.time));
+            state.posts = [...nextPosts].sort((a, b) => String(b.time || "").localeCompare(String(a.time || "")));
 
             state.ed = { draftKey: id, id, filename, path, isExisting: true, dirty: false };
             state.ed.cleanSnapshot = snapshotNow();
@@ -607,9 +637,9 @@
             renderCateMenu();
             renderPostList();
 
-            const viewUrl = `post.html?id=${encodeURIComponent(id)}`;
+            const viewUrl = `p/${encodeURIComponent(id)}.html`;
             showPublishBanner(`
-                <span>已提交到 GitHub（commit <code>${esc(sha.slice(0, 7))}</code>，单次提交）。Pages 部署约 20–60 秒后生效；已打开的主页标签切回时会自动拉新。</span>
+                <span>已提交到 GitHub（commit <code>${esc(sha.slice(0, 7))}</code>，单次提交）。已同步生成静态页、Sitemap 与列表；Pages 部署约 30–60 秒后即可被搜索引擎和访客访问。</span>
                 <div class="banner-btns"><a href="index.html" target="_blank" rel="noopener">查看主页 ↗</a><a href="${viewUrl}" target="_blank" rel="noopener">打开文章页 ↗</a></div>`);
             toast("发布成功，已提交 GitHub");
         } catch (err) {
@@ -628,18 +658,23 @@
         if (!confirm(`确定删除「${$("#fTitle").value}」吗？\n\n会从仓库删除 ${ed.path} 并同步更新索引（单次提交），此操作不可在后台撤销。`)) return;
 
         const nextIndex = state.indexFiles.filter((f) => f !== ed.filename);
+        const nextPosts = state.posts.filter((p) => p.id !== ed.id);
         state.publishing = true;
-        setBusy(true, "正在删除…");
+        setBusy(true, "正在同步删除…");
         try {
+            const staticFiles = await buildStaticBundleFiles(nextPosts);
             const sha = await commitChanges({
-                textFiles: { "posts/index.json": JSON.stringify(nextIndex, null, 2) },
-                deletePaths: [ed.path],
+                textFiles: {
+                    "posts/index.json": JSON.stringify(nextIndex, null, 2),
+                    ...staticFiles,
+                },
+                deletePaths: [ed.path, PageTemplates.postPath(ed.id)],
                 message: `🗑 删除日志：${ed.filename}`,
             });
             localStorage.removeItem(draftKeyFor(ed.id));
             state.imageQueues.delete(ed.draftKey);
             state.indexFiles = nextIndex;
-            state.posts = state.posts.filter((p) => p.id !== ed.id);
+            state.posts = nextPosts;
             openNewPost(true);
             showPublishBanner(`已提交删除（commit <code>${esc(sha.slice(0, 7))}</code>）。Pages 部署约 20–60 秒后全站移除。`);
         } catch (err) {

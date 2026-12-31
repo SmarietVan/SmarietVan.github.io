@@ -267,8 +267,12 @@ const Session = {
 };
 
 /* 读取仓库 JSON 文件（同源加载 + 防缓存；本地/线上通用） */
+function rootAssetUrl(p) {
+    return p && !/^(https?:|data:|blob:|\/)/i.test(p) ? "/" + p : p;
+}
+
 async function fetchRepoJson(path) {
-    const r = await fetch(path + "?t=" + Date.now());
+    const r = await fetch(rootAssetUrl(path) + "?t=" + Date.now(), { cache: "no-store" });
     return r.ok ? r.json() : null;
 }
 
@@ -316,7 +320,7 @@ function renderMd(el, md) {
     renderMd._loading = true;
     renderMd._queue = [[el, md]];
     const s = document.createElement("script");
-    s.src = "assets/js/marked.min.js";
+    s.src = "/assets/js/marked.min.js";
     s.onload = () => {
         renderMd._queue.forEach(([e, m]) => renderMdHtml(e, m));
         renderMd._loading = false;
@@ -627,7 +631,7 @@ const Player = {
         try { s = JSON.parse(localStorage.getItem("qqzone-player")); } catch { /* 无 */ }
         if (!s || s.idx < 0 || s.idx >= this.tracks.length) return;
         this.idx = s.idx;
-        this.audio.src = this.tracks[s.idx].path;
+        this.audio.src = rootAssetUrl(this.tracks[s.idx].path);
         this.updateName();
         this.audio.addEventListener("loadedmetadata", () => {
             if (s.time) this.audio.currentTime = s.time;
@@ -685,7 +689,7 @@ const Player = {
     playAt(i) {
         if (!this.tracks.length) return;
         this.idx = ((i % this.tracks.length) + this.tracks.length) % this.tracks.length;
-        this.audio.src = this.tracks[this.idx].path;
+        this.audio.src = rootAssetUrl(this.tracks[this.idx].path);
         this.updateName();
         this.audio.play().catch(() => toast("播放失败，文件可能还在部署中"));
         document.dispatchEvent(new CustomEvent("player:change"));
@@ -734,7 +738,7 @@ const SiteCfg = {
             document.querySelectorAll(".logo").forEach((el) => {
                 el.innerHTML = `<span class="logo-star">★</span> ${esc(c.spaceName)}`;
             });
-            const prefix = /^(.*?) - /.exec(document.title);
+            const prefix = /^(.*) - /.exec(document.title);
             document.title = (prefix ? prefix[1] + " - " : "") + c.spaceName;
         }
         if (c.ownerNick) {
@@ -905,10 +909,10 @@ const RepoPosts = {
     async load(force) {
         if (this.list && !force) return this.list;
         try {
-            const files = (await fetch("posts/index.json?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])))
+            const files = (await fetch("/posts/index.json?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])))
                 .filter((n) => n.endsWith(".md"));
             const results = await Promise.all(files.map(async (f) => {
-                const text = await fetch("posts/" + f + "?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.text() : null));
+                const text = await fetch("/posts/" + f + "?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.text() : null));
                 if (text === null || !text.trim()) return null; // 索引里的幽灵条目：文件已不存在
                 return this.parseMd(f, text);
             }));
@@ -938,7 +942,8 @@ async function pageHome(opts = {}) {
     document.getElementById("statAlbums").textContent = d.albums.filter((a) => !a.deleted && a.photos.length > 0).length;
 
     const feed = document.getElementById("feed");
-    if (!silent) {
+    const hasStaticCards = feed.querySelectorAll(".post-card").length > 0;
+    if (!silent && !hasStaticCards) {
         feed.innerHTML = Array.from({ length: 3 }, () => `
             <section class="card skeleton-card" aria-hidden="true">
                 <div class="sk-line w40"></div>
@@ -959,7 +964,7 @@ async function pageHome(opts = {}) {
         const plain = stripMd(p.content);
         const excerpt = plain.slice(0, 180);
         const readMin = Math.max(1, Math.ceil(plain.length / 420));
-        const href = `post.html?id=${encodeURIComponent(p.id)}`;
+        const href = `p/${encodeURIComponent(p.id)}.html`;
         return `
         <article class="card post-card" data-id="${esc(p.id)}">
             <div class="post-card-meta">
@@ -979,15 +984,20 @@ async function pageHome(opts = {}) {
         </article>`;
     }).join("");
 
-    feed.querySelectorAll(".post-card").forEach((el) => {
-        const id = el.dataset.id;
-        el.querySelector(".share-btn").addEventListener("click", () => {
-            const url = location.origin + location.pathname.replace(/[^/]*$/, "") + "post.html?id=" + encodeURIComponent(id);
+    if (!feed.dataset.shareBound) {
+        feed.dataset.shareBound = "1";
+        feed.addEventListener("click", (e) => {
+            const btn = e.target.closest(".share-btn");
+            if (!btn) return;
+            const card = btn.closest(".post-card");
+            const id = card ? card.dataset.id : "";
+            if (!id) return;
+            const url = location.origin + "/p/" + encodeURIComponent(id) + ".html";
             (navigator.clipboard?.writeText(url) || Promise.reject())
                 .then(() => toast("链接已复制，快去分享吧"))
                 .catch(() => toast("分享链接：" + url));
         });
-    });
+    }
 }
 
 /* ============================================================
@@ -1020,7 +1030,7 @@ function pageBlog() {
                 const plain = stripMd(p.content);
                 return `
                 <li class="blog-entry">
-                    <a class="blog-entry-title" href="post.html?id=${encodeURIComponent(p.id)}">${esc(p.title)}</a>
+                    <a class="blog-entry-title" href="p/${encodeURIComponent(p.id)}.html">${esc(p.title)}</a>
                     <p class="blog-entry-summary">${esc(plain.slice(0, 200))}</p>
                     <div class="blog-entry-meta">
                         <span>${esc(p.time)}</span>
@@ -1078,38 +1088,29 @@ function pageBlog() {
    日志详情页（公开只读）
    ============================================================ */
 async function pagePost() {
-    const id = getQuery("id");
     const box = document.getElementById("postDetail");
-    const post = await RepoPosts.getById(id);
+    if (!box) return;
 
-    if (!post) {
-        box.innerHTML = `<div class="empty-state">这篇日志不存在或已被删除<br><br><a href="blog.html">« 返回日志列表</a></div>`;
+    /* 静态预渲染文章页：正文已经在 HTML 中，直接接管评论、灯箱与阅读量 */
+    if (box.dataset.static === "1" && box.dataset.postId) {
+        const sid = box.dataset.postId;
+        const contentEl = document.getElementById("pdContent");
+        loadApprovedComments(sid);
+        if (contentEl) initPostImageLightbox(contentEl);
+        injectPostPv(sid);
         return;
     }
 
-    document.title = post.title + " - " + SiteCfg.spaceName();
+    /* 旧版 post.html?id=xxx 地址跳转到对应静态页 */
+    const id = getQuery("id");
+    if (id) {
+        location.replace("/p/" + encodeURIComponent(id) + ".html" + location.hash);
+        return;
+    }
+    box.innerHTML = `<div class="empty-state">缺少文章参数<br><br><a href="/blog.html">« 返回日志列表</a></div>`;
+}
 
-    box.innerHTML = `
-        <div class="pd-title">${esc(post.title)}</div>
-        <div class="pd-meta">
-            <span>${esc(post.time)}</span>
-            <span>分类：${esc(post.cate)}</span>
-            <span>阅读 <span id="busuanzi_value_page_pv">--</span></span>
-        </div>
-        <div class="pd-content md-body" id="pdContent"></div>
-        <div class="pd-tools">
-            <a href="blog.html">« 返回日志列表</a>
-        </div>
-        <div class="pd-comments" id="comments">
-            <div class="pd-comments-title">评论</div>
-            <div id="commentList"><div class="comment-loading">正在读取评论……</div></div>
-            <div class="comment-form">
-                <a class="btn-blue" style="text-decoration:none;align-self:flex-start" target="_blank" rel="noopener"
-                   href="${GhComments.commentUrl(id, post.title)}">💬 用 GitHub 账号评论</a>
-                <p class="comment-hint">评论会以你的 GitHub 用户名提交，站长审核通过后展示在这里</p>
-            </div>
-        </div>`;
-
+function loadApprovedComments(id) {
     GhComments.approved(id).then((list) => {
         const cbox = document.getElementById("commentList");
         if (!cbox) return;
@@ -1127,15 +1128,17 @@ async function pagePost() {
             </div>`).join("");
         const title = document.querySelector(".pd-comments-title");
         if (title) title.textContent = `评论（${list.length}）`;
+    }).catch(() => {
+        const cbox = document.getElementById("commentList");
+        if (cbox) cbox.innerHTML = '<div class="comment-hint" style="padding:6px 0">评论加载失败，可点击下方按钮前往 GitHub 查看。</div>';
     });
+}
 
-    renderMd(document.getElementById("pdContent"), post.content);
-    initPostImageLightbox(document.getElementById("pdContent"));
-
+function injectPostPv(id) {
     if (window.__bszForPost !== id) {
         window.__bszForPost = id;
         const sc = document.createElement("script");
-        sc.src = "//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js";
+        sc.src = "https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js";
         sc.async = true;
         document.body.appendChild(sc);
     }
@@ -1504,7 +1507,7 @@ SiteCfg.load();
 /* 顶栏注入「音乐盒」导航（兼容旧缓存页面） */
 (function initNavInject() {
     const dress = document.querySelector(".dress");
-    if (!dress || dress.parentElement.querySelector('a[href="music.html"]')) return;
+    if (!dress || dress.parentElement.querySelector('a[href$="music.html"]')) return;
     const a = document.createElement("a");
     a.className = "topnav-item" + (document.body.dataset.page === "music" ? " active" : "");
     a.href = "music.html";
@@ -1588,7 +1591,8 @@ document.addEventListener("click", (e) => {
     const href = a.getAttribute("href") || "";
     if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
     if (!/\.html($|[#?])/.test(href)) return;
-    if (href.startsWith("studio.html") || href.startsWith("editor.html")) return;
+    if (location.pathname.startsWith("/p/") || href.startsWith("p/") || href.startsWith("/p/")) return;
+    if (href.startsWith("studio.html") || href.startsWith("editor.html") || href.startsWith("/studio.html")) return;
     e.preventDefault();
     PJAX.go(href);
 });

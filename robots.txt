@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /studio.html
+Disallow: /editor.html
+Disallow: /admin.html
+Disallow: /settings.html
+Disallow: /worker/
+
+Sitemap: https://smarietvan.github.io/sitemap.xml

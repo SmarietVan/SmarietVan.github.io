@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="starry">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <script>try{var s=localStorage.getItem("qqzone-skin");if(s)document.documentElement.dataset.theme=s;}catch(e){}</script>
+    <title>后编程时代的日志驱动开发 - Terminus</title>
+    <meta name="description" content="最近工作上已经完全脱离手写代码了，尤其是得益于之前在软件上加的一些运行时log记录，感觉解决各种边界问题也变得非常闭环和痛快。由此思考到，现在或许是到了一种软件的日志驱动开发的时代。 以前说日志驱动，多少有点事后诸葛的味道：平时写功能，出问题再翻日志，能还原现…">
+    <meta name="robots" content="index,follow">
+    <link rel="canonical" href="https://smarietvan.github.io/p/20261231-2323-x8u.html">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Terminus">
+    <meta property="og:title" content="后编程时代的日志驱动开发">
+    <meta property="og:description" content="最近工作上已经完全脱离手写代码了，尤其是得益于之前在软件上加的一些运行时log记录，感觉解决各种边界问题也变得非常闭环和痛快。由此思考到，现在或许是到了一种软件的日志驱动开发的时代。 以前说日志驱动，多少有点事后诸葛的味道：平时写功能，出问题再翻日志，能还原现…">
+    <meta property="og:url" content="https://smarietvan.github.io/p/20261231-2323-x8u.html">
+    <meta property="og:image" content="https://smarietvan.github.io/assets/img/bg/banner-mu85jc6o.png">
+    <meta property="article:published_time" content="2026-12-31T23:04:00+08:00">
+    <meta property="article:section" content="随笔">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="后编程时代的日志驱动开发">
+    <meta name="twitter:description" content="最近工作上已经完全脱离手写代码了，尤其是得益于之前在软件上加的一些运行时log记录，感觉解决各种边界问题也变得非常闭环和痛快。由此思考到，现在或许是到了一种软件的日志驱动开发的时代。 以前说日志驱动，多少有点事后诸葛的味道：平时写功能，出问题再翻日志，能还原现…">
+    <meta name="twitter:image" content="https://smarietvan.github.io/assets/img/bg/banner-mu85jc6o.png">
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"后编程时代的日志驱动开发","description":"最近工作上已经完全脱离手写代码了，尤其是得益于之前在软件上加的一些运行时log记录，感觉解决各种边界问题也变得非常闭环和痛快。由此思考到，现在或许是到了一种软件的日志驱动开发的时代。 以前说日志驱动，多少有点事后诸葛的味道：平时写功能，出问题再翻日志，能还原现…","datePublished":"2026-12-31T23:04:00+08:00","dateModified":"2026-12-31T23:04:00+08:00","author":{"@type":"Person","name":"老贝","url":"https://github.com/SmarietVan"},"publisher":{"@type":"Person","name":"老贝","url":"https://github.com/SmarietVan"},"mainEntityOfPage":{"@type":"WebPage","@id":"https://smarietvan.github.io/p/20261231-2323-x8u.html"},"image":["https://smarietvan.github.io/assets/img/bg/banner-mu85jc6o.png"],"articleSection":"随笔","inLanguage":"zh-CN"}</script>
+    <link rel="stylesheet" href="/assets/css/qqzone.css?v=35">
+</head>
+<body data-page="post">
+<header class="topbar">
+    <div class="topbar-inner">
+        <a class="logo" href="/index.html"><span class="logo-star">★</span> Terminus</a>
+        <nav class="topnav">
+            <a href="/index.html" class="topnav-item">我的主页</a>
+            <a href="/blog.html" class="topnav-item active">日志</a>
+            <a href="/album.html" class="topnav-item">相册</a>
+            <a href="/music.html" class="topnav-item">音乐盒</a>
+            <div class="topnav-item dress" id="dressBtn" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false">装扮 ▾
+                <div class="skin-panel hidden" id="skinPanel">
+                    <button type="button" data-skin="starry" class="skin-option">星空蓝</button>
+                    <button type="button" data-skin="pink" class="skin-option">樱花粉</button>
+                    <button type="button" data-skin="cool" class="skin-option">炫酷黑</button>
+                    <button type="button" data-skin="green" class="skin-option">清新绿</button>
+                </div>
+            </div>
+        </nav>
+        <div class="topbar-right">
+            <div class="music" id="musicPlayer" title="背景音乐">
+                <button type="button" class="music-play" id="playBtn">▶</button>
+                <span class="eq" id="eq"><i></i><i></i><i></i><i></i></span>
+                <span class="music-name" id="musicName">背景音乐</span>
+                <audio id="bgm" loop></audio>
+            </div>
+            <a class="topbar-avatar-link" href="https://github.com/SmarietVan" target="_blank" rel="noopener" title="GitHub"><img class="topbar-avatar" src="https://github.com/SmarietVan.png" alt="avatar"></a>
+            <span class="topbar-nick">老贝</span>
+        </div>
+    </div>
+</header>
+
+<div class="container subpage">
+    <article class="card post-detail" id="postDetail" data-post-id="20261231-2323-x8u" data-static="1">
+        <h1 class="pd-title">后编程时代的日志驱动开发</h1>
+        <div class="pd-meta">
+            <span><time datetime="2026-12-31T23:04:00+08:00">2026-12-31 23:04</time></span>
+            <span>分类：随笔</span>
+            <span>阅读 <span id="busuanzi_value_page_pv">--</span></span>
+        </div>
+        <div class="pd-content md-body" id="pdContent"><p>最近工作上已经完全脱离手写代码了，尤其是得益于之前在软件上加的一些运行时log记录，感觉解决各种边界问题也变得非常闭环和痛快。由此思考到，现在或许是到了一种软件的日志驱动开发的时代。</p>
+<p>以前说日志驱动，多少有点事后诸葛的味道：平时写功能，出问题再翻日志，能还原现场就算立功。现在变了，写代码越来越多交给 Agent，人类熟悉的手动调试手段——断点、单步、盯变量——对 Agent 都不顺手，它最廉价、最直接能消费的感官是文本。所谓后编程时代，不是代码消失了，而是手写代码不再是主轴，人的精力转向两端：上游把意图说清楚，下游验证现实买不买账。</p>
+<p>网上有人把这叫 Log-Driven Development，理由很朴素：Agent 擅长解析文本，日志天然就是它的反馈回路。有句话说得特别透：“if it&#39;s not logged, you&#39;re guessing”（没被记录下来的，你就是在猜）。</p>
+<p>因为 Agent 的默认习性是“做，并且宣布做完”。你给同事提个含糊需求，他会反驳你；你给 Agent 提，它会高高兴兴写一版代码，汇报“已完成”。没有反馈回路，它只能靠猜往前走，再对着自己的猜测宣布胜利。所以开发者的核心工作变成了搭反馈回路。</p>
+<p>这里的日志是广义的：指标、计数器、时间戳、输入参数、状态快照、接口返回码，都是把内部运行状态变成显式证据。代码描述系统“应该怎样运行”，日志回答系统“实际怎样运行了”。开发于是变成一个循环：观察现象，还原过程，提出假设，用修改去验证，再看新记录是否支持。代码是干预，日志是反馈。所谓闭环和痛快，就是不再往黑盒上贴膏药，而是看着仪表做手术。</p>
+<p>这也是为什么代码越来越便宜，日志反而越来越值钱。模型几十秒就能生成看似合理的实现，但验证一点没便宜。日志驱动就是给验证扩容：让每次修改都带来可核对的现场变化，而不是一段自信的总结陈词。</p>
+<p>但日志驱动不等于多撒几行 print。它有几条硬要求：围绕假设记录关键状态，而不是到处埋点碰运气；结构化、可检索，让 Agent 按关联 ID 和字段精确捞取，而不是把整份日志倒进上下文；记外部可核对的事实——返回码、查询结果、不变量断言——而不只是意图。日志语句本身也是 Agent 生成的文本，它完全可能在没确认结果的分支上顺手写下“支付成功”。证词，也得交叉质询。</p>
+<p>回放是更进一步的形式：把完整的输入和状态记录下来，同一组输入在修改前后反复跑，定位问题就不再靠记忆和运气，而变成可重复的实验。</p>
+<p>归根到底，日志驱动不是鼓励多打印，而是承认我们对系统的理解永远有限。后编程时代真正稀缺的，不是把逻辑敲出来的能力，而是让每次修改都有现场可查的能力。</p>
+</div>
+        <div class="pd-tools">
+            <a href="/blog.html">« 返回日志列表</a>
+            <a href="/index.html" style="margin-left:16px">返回主页</a>
+        </div>
+        <div class="pd-comments" id="comments">
+            <div class="pd-comments-title">评论</div>
+            <div id="commentList"><div class="comment-hint" style="padding:6px 0">评论在浏览器中自动加载，也可以直接点击下方按钮前往 GitHub 查看与评论。</div></div>
+            <div class="comment-form">
+                <a class="btn-blue" style="text-decoration:none;align-self:flex-start" target="_blank" rel="noopener"
+                   href="https://github.com/SmarietVan/guestbook-comments/issues/new?title=%5B20261231-2323-x8u%5D%20%E5%90%8E%E7%BC%96%E7%A8%8B%E6%97%B6%E4%BB%A3%E7%9A%84%E6%97%A5%E5%BF%97%E9%A9%B1%E5%8A%A8%E5%BC%80%E5%8F%91&amp;body=%E5%9C%A8%E8%BF%99%E9%87%8C%E5%86%99%E4%B8%8B%E4%BD%A0%E7%9A%84%E8%AF%84%E8%AE%BA%E2%80%A6%E2%80%A6%0A%0A%EF%BC%88%E6%8F%90%E4%BA%A4%E5%90%8E%E9%9C%80%E7%AB%99%E9%95%BF%E5%AE%A1%E6%A0%B8%E9%80%9A%E8%BF%87%E6%89%8D%E4%BC%9A%E5%B1%95%E7%A4%BA%EF%BC%89">💬 用 GitHub 账号评论</a>
+                <p class="comment-hint">评论会以你的 GitHub 用户名提交，站长审核通过后展示在这里</p>
+            </div>
+        </div>
+    </article>
+</div>
+
+<footer class="footer">© 2025–2026 Terminus · Powered by GitHub Pages</footer>
+<button type="button" class="back-top hidden" id="backTop">︿</button>
+
+<script src="/assets/js/store.js?v=35"></script>
+<script src="/assets/js/qqzone.js?v=35"></script>
+<script src="/assets/js/app.js?v=38"></script>
+</body>
+</html>
