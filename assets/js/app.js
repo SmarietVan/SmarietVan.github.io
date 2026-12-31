@@ -517,16 +517,32 @@ const SiteCfg = {
         /* 顶部横幅背景 */
         const banner = document.querySelector(".banner");
         if (banner) {
+            let media = banner.querySelector(".banner-media");
+            if (!media) {
+                media = document.createElement("div");
+                media.className = "banner-media";
+                media.setAttribute("aria-hidden", "true");
+                banner.prepend(media);
+            }
+            ["banner-blur", "banner-sharp"].forEach((cls) => {
+                if (!media.querySelector("." + cls)) {
+                    const layer = document.createElement("div");
+                    layer.className = cls;
+                    media.appendChild(layer);
+                }
+            });
             const b = c.banner || { mode: "theme" };
             banner.style.backgroundImage = "";
             banner.style.backgroundColor = "";
             if (b.mode === "color" && b.color) {
+                banner.style.setProperty("--banner-src", "none");
                 banner.style.backgroundImage = "none";
                 banner.style.backgroundColor = b.color;
             } else if (b.mode === "image" && b.image) {
-                banner.style.backgroundImage = `url("${b.image}")`;
+                banner.style.setProperty("--banner-src", `url("${new URL(b.image, document.baseURI).href}")`);
+            } else {
+                banner.style.setProperty("--banner-src", "none");
             }
-            banner.style.backgroundPosition = b.position || "";
         }
         /* 页面背景：theme 模式跟随皮肤 */
         const bg = c.pageBg || { mode: "theme" };
