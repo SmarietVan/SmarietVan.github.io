@@ -384,6 +384,7 @@
     }
 
     function snapshotNow() {
+        if (!sourceMode) syncVisualToSource(false);
         return JSON.stringify({
             title: $("#fTitle").value,
             cate: $("#fCate").value,
@@ -444,6 +445,7 @@
             $("#fCate").value = draft.cate || "技术";
             $("#fTime").value = draft.time || fmtLocal();
             $("#fContent").value = draft.content || "";
+            renderVisualFromMarkdown(draft.content || "");
             banner.classList.add("hidden");
             state.ed.dirty = true;
             $("#draftStatus").textContent = "已恢复本机草稿（尚未发布）";
@@ -476,6 +478,8 @@
         $("#fCate").value = data.cate || "技术";
         $("#fTime").value = data.time || fmtLocal();
         $("#fContent").value = data.content || "";
+        renderVisualFromMarkdown(data.content || "");
+        updateEditorLayout();
         if (state.ed) state.ed.cleanSnapshot = snapshotNow();
     }
 
@@ -693,12 +697,578 @@
         });
     }
 
+    /* ---------- 笔记模式（可视化编辑）与 Markdown 源码互通 ---------- */
+    let sourceMode = false;
+    let previewOn = false;
+    let previewTimer = null;
+    let lastVisualRange = null;
+    let selectedImg = null;
+    let syncingVisual = false;
+
+    function escapeHtmlText(s) {
+        return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function escapeMdText(s) {
+        return String(s ?? "")
+            .replace(/\u00a0/g, " ")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/`/g, "\\`")
+            .replace(/\*/g, "\\*")
+            .replace(/\[/g, "\\[")
+            .replace(/\]/g, "\\]");
+    }
+
+    function resolveImgPath(img) {
+        if (img.dataset.path) return img.dataset.path;
+        const srcAttr = img.getAttribute("src") || "";
+        const queues = [...state.imageQueues.values()].flat();
+        const hit = queues.find((q) => q.previewUrl === srcAttr || q.path === srcAttr);
+        return hit ? hit.path : srcAttr;
+    }
+
+    function resolveImgPreview(src) {
+        const queues = [...state.imageQueues.values()].flat();
+        const hit = queues.find((q) => q.path === src);
+        return hit ? hit.previewUrl : src;
+    }
+
+    function inlineMdOf(nodes, htmlMode) {
+        return Array.from(nodes).map((n) => serializeInlineNode(n, htmlMode)).join("");
+    }
+
+    function serializeInlineNode(n, htmlMode) {
+        if (n.nodeType === 3) return htmlMode ? escapeHtmlText(n.nodeValue) : escapeMdText(n.nodeValue);
+        if (n.nodeType !== 1) return "";
+        const tag = n.tagName;
+        if (tag === "BR") return "<br>";
+        if (tag === "IMG") return serializeImgBlock(n, "left", null);
+        if (tag === "STRONG" || tag === "B") {
+            const inner = inlineMdOf(n.childNodes, htmlMode);
+            return inner.trim() ? (htmlMode ? `<strong>${inner}</strong>` : `**${inner}**`) : inner;
+        }
+        if (tag === "EM" || tag === "I") {
+            const inner = inlineMdOf(n.childNodes, htmlMode);
+            return inner.trim() ? (htmlMode ? `<em>${inner}</em>` : `*${inner}*`) : inner;
+        }
+        if (tag === "DEL" || tag === "S" || tag === "STRIKE") {
+            const inner = inlineMdOf(n.childNodes, htmlMode);
+            return inner.trim() ? (htmlMode ? `<del>${inner}</del>` : `~~${inner}~~`) : inner;
+        }
+        if (tag === "CODE") {
+            if (n.parentElement && n.parentElement.tagName === "PRE") return "";
+            const txt = n.textContent.replace(/\u00a0/g, " ");
+            if (htmlMode) return `<code>${escapeHtmlText(txt)}</code>`;
+            return txt.includes("`") ? ` ``${txt}`` ` : `\`${txt}\``;
+        }
+        if (tag === "A") {
+            const inner = inlineMdOf(n.childNodes, htmlMode);
+            const href = n.getAttribute("href") || "";
+            if (!inner) return "";
+            if (htmlMode) return `<a href="${escapeHtmlText(href)}">${inner}</a>`;
+            return href ? `[${inner}](${href})` : inner;
+        }
+        if (tag === "U" || tag === "MARK") {
+            const inner = inlineMdOf(n.childNodes, htmlMode);
+            const t = tag.toLowerCase();
+            return inner ? `<${t}>${inner}</${t}>` : inner;
+        }
+        // SPAN / FONT 等容器：保留文本与常见内联样式
+        let inner = inlineMdOf(n.childNodes, htmlMode);
+        const style = n.getAttribute("style") || "";
+        if (/font-weight\s*:\s*(bold|[6-9]00)/i.test(style) && inner.trim()) {
+            inner = htmlMode ? `<strong>${inner}</strong>` : `**${inner}**`;
+        }
+        if (/font-style\s*:\s*italic/i.test(style) && inner.trim()) {
+            inner = htmlMode ? `<em>${inner}</em>` : `*${inner}*`;
+        }
+        if (/line-through/i.test(style) && inner.trim()) {
+            inner = htmlMode ? `<del>${inner}</del>` : `~~${inner}~~`;
+        }
+        return inner;
+    }
+
+    function serializeImgBlock(img, defaultAlign = "left", captionText = null) {
+        const src = resolveImgPath(img);
+        if (!src || src.startsWith("blob:")) return "";
+        const alt = (img.getAttribute("alt") || "").replace(/"/g, "&quot;").replace(/\n/g, " ");
+        const align = (img.dataset.align || defaultAlign || "left").toLowerCase();
+        const width = Math.min(100, Math.max(10, Math.round(Number(img.dataset.width || parseFloat(img.style.width)) || 100)));
+        if (align === "left" && width === 100 && !captionText) {
+            return `![${alt}](${src})`;
+        }
+        const capHtml = captionText ? `<figcaption style="margin-top:8px;font-size:13px;color:var(--card-dim)">${escapeHtmlText(captionText)}</figcaption>` : "";
+        return `<figure style="margin:24px 0;text-align:${align}" align="${align}"><img src="${src}" alt="${alt}" style="width:${width}%;display:inline-block">${capHtml}</figure>`;
+    }
+
+    const BLOCK_TAGS = new Set(["P", "DIV", "SECTION", "ARTICLE", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE", "PRE", "FIGURE", "TABLE", "HR"]);
+    const isBlockNode = (n) => n.nodeType === 1 && BLOCK_TAGS.has(n.tagName);
+
+    function serializeBlockContainer(nodes, depth = 0, align = "") {
+        const blocks = [];
+        let inlineRun = [];
+        const flush = () => {
+            if (!inlineRun.length) return;
+            let text = inlineMdOf(inlineRun, !!(align && align !== "left"));
+            inlineRun = [];
+            text = text.replace(/^(?:<br\s*\/?>|\s)+|(?:<br\s*\/?>|\s)+$/gi, "");
+            if (!text) return;
+            if (align && align !== "left") {
+                blocks.push(`<p align="${align}" style="text-align:${align}">${text}</p>`);
+            } else {
+                blocks.push(text);
+            }
+        };
+        Array.from(nodes).forEach((n) => {
+            if (isBlockNode(n)) {
+                flush();
+                blocks.push(...serializeBlockNode(n, depth, align));
+            } else {
+                inlineRun.push(n);
+            }
+        });
+        flush();
+        return blocks;
+    }
+
+    function blockAlignOf(el, fallback = "") {
+        const a = el.dataset.align || el.getAttribute("align") || el.style.textAlign || fallback || "";
+        return ["left", "center", "right"].includes(a) ? a : (a ? "left" : "");
+    }
+
+    function serializeList(listEl, depth) {
+        const ordered = listEl.tagName === "OL";
+        const indent = "  ".repeat(depth);
+        const lines = [];
+        Array.from(listEl.children).filter((c) => c.tagName === "LI").forEach((li, idx) => {
+            const nested = [];
+            const inlineNodes = [];
+            Array.from(li.childNodes).forEach((n) => {
+                if (n.nodeType === 1 && (n.tagName === "UL" || n.tagName === "OL")) nested.push(...serializeList(n, depth + 1));
+                else inlineNodes.push(n);
+            });
+            const text = inlineMdOf(inlineNodes, false).replace(/<br\s*\/?>/gi, " ").replace(/\s{2,}/g, " ").trim();
+            const marker = ordered ? `${idx + 1}. ` : "- ";
+            lines.push(`${indent}${marker}${text}`.trimEnd());
+            if (nested.length) lines.push(...nested);
+        });
+        return lines;
+    }
+
+    function serializeTable(table) {
+        const rows = Array.from(table.querySelectorAll("tr"));
+        if (!rows.length) return "";
+        const cellsOf = (r) => Array.from(r.children).filter((c) => c.tagName === "TD" || c.tagName === "TH")
+            .map((c) => inlineMdOf(c.childNodes, false).replace(/<br\s*\/?>/gi, " ").replace(/\|/g, "\\|").trim());
+        const first = cellsOf(rows[0]);
+        const lines = [`| ${first.join(" | ")} |`, `| ${first.map(() => "---").join(" | ")} |`];
+        rows.slice(1).forEach((r) => { const c = cellsOf(r); lines.push(`| ${c.join(" | ")} |`); });
+        return lines.join("\n");
+    }
+
+    function serializeBlockNode(el, depth, inheritedAlign = "") {
+        const tag = el.tagName;
+        if (tag === "HR") return ["---"];
+        if (tag === "PRE") {
+            const codeEl = el.querySelector("code") || el;
+            const txt = codeEl.textContent.replace(/\n$/, "");
+            const cls = codeEl.className || el.className || "";
+            const lang = (cls.match(/language-([\w-]+)/) || [])[1] || "";
+            const fence = txt.includes("```") ? "````" : "```";
+            return [`${fence}${lang}\n${txt}\n${fence}`];
+        }
+        if (tag === "TABLE") { const t = serializeTable(el); return t ? [t] : []; }
+        if (tag === "UL" || tag === "OL") { const l = serializeList(el, depth); return l.length ? [l.join("\n")] : []; }
+        if (tag === "BLOCKQUOTE") {
+            const inner = serializeBlockContainer(el.childNodes, depth, "").map((s) => s.join("\n")).join("\n\n");
+            if (!inner) return [];
+            return [inner.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")];
+        }
+        if (tag === "FIGURE") {
+            const img = el.querySelector("img");
+            if (!img) return [];
+            const capEl = el.querySelector("figcaption");
+            const cap = capEl ? capEl.textContent.trim() : null;
+            const align = blockAlignOf(el, inheritedAlign || "left") || "left";
+            const width = Math.round(Number(el.dataset.width || img.dataset.width || parseFloat(img.style.width)) || 100);
+            return [serializeImgBlockWith(img, align, width, cap)];
+        }
+        if (/^H[1-6]$/.test(tag)) {
+            const lvl = Math.min(4, Number(tag.slice(1)));
+            const inner = inlineMdOf(el.childNodes, false).replace(/<br\s*\/?>/gi, " ").trim();
+            return inner ? [`${"#".repeat(lvl)} ${inner}`] : [];
+        }
+        // P / DIV 等块：若只含图片则按对齐图片输出，否则按文本段落输出
+        const align = blockAlignOf(el, inheritedAlign || "");
+        const imgs = el.querySelectorAll("img");
+        const plainText = (el.textContent || "").replace(/\u00a0/g, " ").trim();
+        if (imgs.length && !plainText && !el.querySelector("figure")) {
+            return Array.from(imgs).map((img) => {
+                const fig = img.closest("figure");
+                if (fig) return serializeBlockNode(fig, depth)[0] || "";
+                const w = Math.round(Number(img.dataset.width || parseFloat(img.style.width)) || 100);
+                return serializeImgBlockWith(img, align || img.dataset.align || "left", w, null);
+            }).filter(Boolean);
+        }
+        const blocks = serializeBlockContainer(el.childNodes, depth, align || inheritedAlign || "");
+        if (blocks.length) return blocks;
+        return plainText ? [align && align !== "left" ? `<p align="${align}">${escapeHtmlText(plainText)}</p>` : escapeMdText(plainText)] : [];
+    }
+
+    function serializeImgBlockWith(img, align, width, captionText) {
+        const src = resolveImgPath(img);
+        if (!src || src.startsWith("blob:")) return "";
+        const alt = (img.getAttribute("alt") || "").replace(/"/g, "&quot;").replace(/\n/g, " ");
+        const w = Math.min(100, Math.max(10, Math.round(Number(width) || 100)));
+        if (align === "left" && w === 100 && !captionText) return `![${alt}](${src})`;
+        const capHtml = captionText ? `<figcaption style="margin-top:8px;font-size:13px;color:var(--card-dim)">${escapeHtmlText(captionText)}</figcaption>` : "";
+        return `<figure style="margin:24px 0;text-align:${align}" align="${align}"><img src="${src}" alt="${alt}" style="width:${w}%;display:inline-block">${capHtml}</figure>`;
+    }
+
+    function serializeVisual() {
+        const ve = $("#visualEditor");
+        const blocks = serializeBlockContainer(ve.childNodes, 0, "").map((s) => s.replace(/^\n+|\n+$/g, "")).filter((s) => s.trim());
+        return blocks.join("\n\n");
+    }
+
+    function syncVisualToSource(triggerInput) {
+        if (sourceMode || syncingVisual) return;
+        $("#fContent").value = serializeVisual();
+        if (triggerInput) onFieldInput();
+    }
+
+    function renderVisualFromMarkdown(md) {
+        const ve = $("#visualEditor");
+        if (!ve) return;
+        hideImgBubble();
+        lastVisualRange = null;
+        syncingVisual = true;
+        try {
+            const html = md && md.trim() && typeof marked !== "undefined"
+                ? marked.parse(md, { breaks: true, gfm: true })
+                : "<p><br></p>";
+            ve.innerHTML = html;
+
+            // 统一把图片放进 figure 容器，记录相对仓库路径与对齐/宽度
+            const rawImgs = Array.from(ve.querySelectorAll("img")).filter((img) => !img.closest("figure"));
+            rawImgs.forEach((img) => {
+                const parent = img.parentElement;
+                const fig = document.createElement("figure");
+                const pAlign = blockAlignOf(parent, "") || img.dataset.align || "left";
+                const w = Math.round(Number(parseFloat(img.style.width)) || 100);
+                fig.dataset.align = pAlign;
+                fig.dataset.width = String(w);
+                fig.style.margin = "24px 0";
+                fig.style.textAlign = pAlign;
+                if (parent && (parent.tagName === "P" || parent.tagName === "DIV") && parent.textContent.trim() === "" && parent.querySelectorAll("img").length === 1) {
+                    parent.replaceWith(fig);
+                } else {
+                    img.replaceWith(fig);
+                }
+                fig.appendChild(img);
+                img.style.display = "inline-block";
+                if (!img.style.width) img.style.width = w + "%";
+            });
+            ve.querySelectorAll("figure").forEach((fig) => {
+                const img = fig.querySelector("img");
+                if (!img) return;
+                const origSrc = img.getAttribute("src") || "";
+                const queues = [...state.imageQueues.values()].flat();
+                const hit = queues.find((q) => q.path === origSrc || q.previewUrl === origSrc);
+                const repoPath = hit ? hit.path : origSrc;
+                img.dataset.path = repoPath;
+                if (hit) img.src = hit.previewUrl;
+                if (!fig.dataset.align) fig.dataset.align = blockAlignOf(fig, "left") || "left";
+                if (!fig.dataset.width) fig.dataset.width = String(Math.round(Number(parseFloat(img.style.width)) || 100));
+                img.style.width = (fig.dataset.width || "100") + "%";
+                img.style.display = "inline-block";
+            });
+            if (!ve.innerHTML.trim()) ve.innerHTML = "<p><br></p>";
+        } finally {
+            syncingVisual = false;
+        }
+    }
+
+    function updateEditorLayout() {
+        const ve = $("#visualEditor"), ta = $("#fContent"), pv = $("#previewPane");
+        ve.classList.toggle("hidden", sourceMode);
+        ta.classList.toggle("hidden", !sourceMode);
+        $("#richToolbar").classList.toggle("hidden", sourceMode);
+        $("#sourceTools").classList.toggle("hidden", !sourceMode);
+        $("#previewToggle").classList.toggle("hidden", !sourceMode);
+        $("#previewToggle").textContent = previewOn ? "关闭预览" : "分栏预览";
+        const showPv = sourceMode && previewOn;
+        pv.classList.toggle("hidden", !showPv);
+        $("#editorSplit").classList.toggle("preview-on", showPv);
+        $("#modeVisualBtn").classList.toggle("active", !sourceMode);
+        $("#modeSourceBtn").classList.toggle("active", sourceMode);
+        if (sourceMode) hideImgBubble();
+    }
+
+    function setSourceMode(on) {
+        if (on === sourceMode) return;
+        if (on) {
+            syncVisualToSource(false);
+            sourceMode = true;
+            previewOn = false;
+            updateEditorLayout();
+        } else {
+            renderVisualFromMarkdown($("#fContent").value);
+            sourceMode = false;
+            previewOn = false;
+            updateEditorLayout();
+        }
+    }
+
+    function saveVisualSelection() {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        const ve = $("#visualEditor");
+        if (ve && ve.contains(range.commonAncestorContainer)) {
+            lastVisualRange = range.cloneRange();
+        }
+    }
+
+    function restoreVisualSelection() {
+        const ve = $("#visualEditor");
+        ve.focus();
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        if (lastVisualRange && ve.contains(lastVisualRange.commonAncestorContainer)) {
+            try { sel.addRange(lastVisualRange); return; } catch (_) {}
+        }
+        const r = document.createRange();
+        r.selectNodeContents(ve);
+        r.collapse(false);
+        sel.addRange(r);
+        lastVisualRange = r.cloneRange();
+    }
+
+    function afterVisualMutation() {
+        syncVisualToSource(false);
+        onFieldInput();
+        if (previewOn) schedulePreview();
+        saveVisualSelection();
+    }
+
+    function execVisual(cmd, value = null) {
+        if (sourceMode) return;
+        hideImgBubble();
+        restoreVisualSelection();
+        document.execCommand(cmd, false, value);
+        afterVisualMutation();
+    }
+
+    function wrapSelectedInTag(tagName, placeholder) {
+        if (sourceMode) return;
+        hideImgBubble();
+        restoreVisualSelection();
+        const sel = window.getSelection();
+        if (!sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        const existing = tagName === "mark" || tagName === "code" ? findAncestor(tagName) : null;
+        if (existing) {
+            const frag = document.createDocumentFragment();
+            while (existing.firstChild) frag.appendChild(existing.firstChild);
+            existing.replaceWith(frag);
+        } else {
+            const el = document.createElement(tagName);
+            if (range.collapsed) el.textContent = placeholder || (tagName === "mark" ? "高亮文字" : "code");
+            else el.appendChild(range.extractContents());
+            range.insertNode(el);
+            const r = document.createRange();
+            r.selectNodeContents(el);
+            sel.removeAllRanges();
+            sel.addRange(r);
+        }
+        afterVisualMutation();
+    }
+
+    function findAncestor(tagName) {
+        const sel = window.getSelection();
+        if (!sel || !sel.anchorNode) return null;
+        let node = sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+        const ve = $("#visualEditor");
+        while (node && node !== ve) {
+            if (node.nodeName && node.nodeName.toLowerCase() === tagName.toLowerCase()) return node;
+            node = node.parentElement;
+        }
+        return null;
+    }
+
+    function insertHtmlAtVisual(html) {
+        restoreVisualSelection();
+        document.execCommand("insertHTML", false, html);
+        afterVisualMutation();
+    }
+
+    function insertVisualCodeBlock() {
+        const taSel = window.getSelection();
+        let txt = "";
+        if (taSel && taSel.rangeCount) txt = taSel.toString();
+        const html = `<pre><code>${escapeHtmlText(txt || "// 代码")}</code></pre><p><br></p>`;
+        insertHtmlAtVisual(html);
+    }
+
+    /* 简单输入弹窗（用于链接地址等） */
+    function askText(title, placeholder, defaultValue = "") {
+        return new Promise((resolve) => {
+            const mask = document.createElement("div");
+            mask.className = "st-modal-mask";
+            mask.innerHTML = `
+                <div class="st-modal" role="dialog" aria-label="${escapeHtmlText(title)}">
+                    <div class="st-modal-title">${escapeHtmlText(title)}</div>
+                    <input type="text" class="st-modal-input" placeholder="${escapeHtmlText(placeholder)}" value="${escapeHtmlText(defaultValue)}">
+                    <div class="st-modal-ops"><button type="button" data-cancel>取消</button><button type="button" data-ok class="st-modal-primary">确定</button></div>
+                </div>`;
+            document.body.appendChild(mask);
+            const input = mask.querySelector("input");
+            const finish = (val) => { mask.remove(); resolve(val); };
+            mask.querySelector("[data-ok]").addEventListener("click", () => finish(input.value.trim() || null));
+            mask.querySelector("[data-cancel]").addEventListener("click", () => finish(null));
+            mask.addEventListener("mousedown", (e) => { if (e.target === mask) finish(null); });
+            input.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") { e.preventDefault(); finish(input.value.trim() || null); }
+                else if (e.key === "Escape") finish(null);
+            });
+            input.focus();
+            input.select();
+        });
+    }
+
+    /* ---------- 图片选择与浮动气泡工具条 ---------- */
+    function ensureImageFigure(img) {
+        let fig = img.closest("figure");
+        if (fig && $("#visualEditor").contains(fig)) return fig;
+        fig = document.createElement("figure");
+        fig.dataset.align = "center";
+        fig.dataset.width = img.dataset.width || "100";
+        fig.style.margin = "24px 0";
+        fig.style.textAlign = "center";
+        const p = img.parentElement;
+        if (p && (p.tagName === "P" || p.tagName === "DIV") && !p.textContent.trim() && p.querySelectorAll("img").length === 1) {
+            p.replaceWith(fig);
+        } else {
+            img.replaceWith(fig);
+        }
+        fig.appendChild(img);
+        img.style.width = (fig.dataset.width || "100") + "%";
+        img.style.display = "inline-block";
+        return fig;
+    }
+
+    function selectImage(img) {
+        if (selectedImg && selectedImg !== img) selectedImg.classList.remove("img-selected");
+        selectedImg = img;
+        if (!img) { hideImgBubble(); return; }
+        img.classList.add("img-selected");
+        renderBubbleState();
+        positionImgBubble();
+        $("#imgBubble").classList.remove("hidden");
+        positionImgBubble();
+    }
+
+    function hideImgBubble() {
+        if (selectedImg) selectedImg.classList.remove("img-selected");
+        selectedImg = null;
+        const b = $("#imgBubble");
+        if (b) b.classList.add("hidden");
+    }
+
+    function renderBubbleState() {
+        const b = $("#imgBubble");
+        if (!b || !selectedImg) return;
+        const fig = selectedImg.closest("figure");
+        const align = (fig && (fig.dataset.align || fig.style.textAlign)) || "left";
+        const w = Math.round(Number((fig && fig.dataset.width) || parseFloat(selectedImg.style.width)) || 100);
+        b.querySelectorAll("[data-img-align]").forEach((btn) => btn.classList.toggle("active", btn.dataset.imgAlign === align));
+        b.querySelectorAll("[data-img-w]").forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.imgW) === w));
+    }
+
+    function positionImgBubble() {
+        const b = $("#imgBubble");
+        if (!b || !selectedImg || b.classList.contains("hidden")) return;
+        const r = selectedImg.getBoundingClientRect();
+        if (!r.width) return hideImgBubble();
+        const bw = b.offsetWidth || 420;
+        const bh = b.offsetHeight || 40;
+        const left = Math.max(12, Math.min(window.innerWidth - bw - 12, r.left + r.width / 2 - bw / 2));
+        let top = r.top - bh - 10;
+        if (top < 56) top = Math.min(window.innerHeight - bh - 10, r.bottom + 10);
+        b.style.left = left + "px";
+        b.style.top = top + "px";
+    }
+
+    function setSelectedImageAlign(align) {
+        if (!selectedImg) return;
+        const fig = ensureImageFigure(selectedImg);
+        fig.dataset.align = align;
+        fig.style.textAlign = align;
+        selectedImg.style.display = "inline-block";
+        renderBubbleState();
+        positionImgBubble();
+        afterVisualMutation();
+    }
+
+    function setSelectedImageWidth(w) {
+        if (!selectedImg) return;
+        const fig = ensureImageFigure(selectedImg);
+        fig.dataset.width = String(w);
+        selectedImg.dataset.width = String(w);
+        selectedImg.style.width = w + "%";
+        renderBubbleState();
+        afterVisualMutation();
+    }
+
     function insertAtCursor(textarea, text) {
         const start = textarea.selectionStart ?? textarea.value.length;
         const end = textarea.selectionEnd ?? start;
         textarea.setRangeText(text, start, end, "end");
         textarea.dispatchEvent(new Event("input", { bubbles: true }));
         textarea.focus();
+    }
+
+    function insertImagesIntoEditor(items) {
+        if (!sourceMode) {
+            const ve = $("#visualEditor");
+            const tpl = document.createElement("template");
+            items.forEach((it) => {
+                tpl.innerHTML += `<figure style="margin:24px 0;text-align:center" data-align="center" data-width="100"><img src="${escapeHtmlText(it.previewUrl)}" data-path="${escapeHtmlText(it.path)}" alt="${escapeHtmlText(it.alt)}" style="width:100%;display:inline-block"></figure>`;
+            });
+            const tailP = document.createElement("p");
+            tailP.innerHTML = "<br>";
+            tpl.content.appendChild(tailP);
+
+            let anchorBlock = null;
+            if (lastVisualRange && ve.contains(lastVisualRange.commonAncestorContainer)) {
+                let node = lastVisualRange.commonAncestorContainer;
+                if (node.nodeType === 3) node = node.parentElement;
+                while (node && node.parentElement !== ve) node = node.parentElement;
+                if (node && node.parentElement === ve && node !== tailP) anchorBlock = node;
+            }
+            hideImgBubble();
+            if (anchorBlock && anchorBlock !== tailP) anchorBlock.after(tpl.content);
+            else ve.appendChild(tpl.content);
+            ve.focus();
+            const sel = window.getSelection();
+            const r = document.createRange();
+            r.selectNodeContents(tailP);
+            r.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            afterVisualMutation();
+        } else {
+            const ta = $("#fContent");
+            const md = items.map((it) => `![${it.alt}](${it.path})`).join("\n") + "\n";
+            const start = ta.selectionStart ?? ta.value.length;
+            const end = ta.selectionEnd ?? start;
+            ta.setRangeText(md, start, end, "end");
+            ta.dispatchEvent(new Event("input", { bubbles: true }));
+            ta.focus();
+        }
     }
 
     async function addImages(files) {
@@ -708,33 +1278,32 @@
         toast(`正在处理 ${imgs.length} 张图片…`);
         const key = state.ed.draftKey;
         const list = state.imageQueues.get(key) || [];
+        const inserted = [];
         for (let i = 0; i < imgs.length; i++) {
             try {
                 const payload = await processImage(imgs[i]);
                 const path = `assets/img/posts/st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}-${i}.${payload.ext}`;
                 const alt = (imgs[i].name || "图片").replace(/\.\w+$/, "").replace(/[\[\]]/g, "");
                 list.push({ path, ...payload });
-                insertAtCursor($("#fContent"), `![${alt}](${path})\n`);
+                inserted.push({ path, previewUrl: payload.previewUrl, alt });
             } catch (err) {
                 toast(err.message || "图片处理失败");
             }
         }
         state.imageQueues.set(key, list);
         updatePendingBadge();
-        if (previewOn) renderPreview();
+        if (inserted.length) insertImagesIntoEditor(inserted);
+        if (previewOn && sourceMode) renderPreview();
     }
 
-    /* ---------- Markdown 预览与小工具 ---------- */
-    let previewOn = false;
-    let previewTimer = null;
-
+    /* ---------- Markdown 源码模式下的预览与小工具 ---------- */
     function schedulePreview() {
         clearTimeout(previewTimer);
         previewTimer = setTimeout(renderPreview, 220);
     }
 
     function renderPreview() {
-        if (!previewOn || typeof marked === "undefined") return;
+        if (!previewOn || !sourceMode || typeof marked === "undefined") return;
         const box = $("#previewPane");
         const html = marked.parse($("#fContent").value, { breaks: true, gfm: true })
             .replace(/<a href="(https?:[^"]+)"/g, '<a target="_blank" rel="noopener" href="$1"');
@@ -748,17 +1317,16 @@
     }
 
     function togglePreview() {
+        if (!sourceMode) return;
         previewOn = !previewOn;
-        $("#previewToggle").textContent = previewOn ? "关闭预览" : "分栏预览";
-        $("#previewPane").classList.toggle("hidden", !previewOn);
-        $("#editorSplit").classList.toggle("preview-on", previewOn);
+        updateEditorLayout();
         if (previewOn) renderPreview();
     }
 
     function wrapSelection(before, after, placeholder) {
         const ta = $("#fContent");
         const s = ta.selectionStart ?? ta.value.length;
-        const e = ta.selectionEnd ?? s;
+        const e = ta.selectionEnd ?? ta.value.length;
         const sel = ta.value.slice(s, e) || placeholder;
         ta.setRangeText(before + sel + after, s, e, "end");
         ta.focus();
@@ -1169,6 +1737,130 @@
 
         $$("[data-md]").forEach((btn) => btn.addEventListener("click", () => onToolbarMd(btn.dataset.md)));
 
+        /* 笔记模式绑定 */
+        $("#modeVisualBtn").addEventListener("click", () => setSourceMode(false));
+        $("#modeSourceBtn").addEventListener("click", () => setSourceMode(true));
+        const ve = $("#visualEditor");
+
+        $("#richToolbar").addEventListener("mousedown", (e) => {
+            if (e.target.closest("button")) e.preventDefault();
+        });
+        $$("#richToolbar [data-vcmd]").forEach((btn) => {
+            btn.addEventListener("click", () => execVisual(btn.dataset.vcmd));
+        });
+        $$("#richToolbar [data-vtag]").forEach((btn) => {
+            btn.addEventListener("click", () => wrapSelectedInTag(btn.dataset.vtag));
+        });
+        $("#blockStyleSel").addEventListener("change", (e) => {
+            const tag = e.target.value;
+            execVisual("formatBlock", tag);
+            e.target.value = "p";
+        });
+        $$("#richToolbar [data-text-align]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const a = btn.dataset.textAlign;
+                const map = { left: "justifyLeft", center: "justifyCenter", right: "justifyRight" };
+                execVisual(map[a]);
+            });
+        });
+        $("#vCodeBlockBtn").addEventListener("click", insertVisualCodeBlock);
+        $("#vLinkBtn").addEventListener("click", async () => {
+            saveVisualSelection();
+            const selText = window.getSelection() ? window.getSelection().toString() : "";
+            const url = await askText("插入链接", "https://example.com", "https://");
+            if (!url) return;
+            restoreVisualSelection();
+            if (window.getSelection().isCollapsed && selText) {
+                document.execCommand("insertHTML", false, `<a href="${escapeHtmlText(url)}">${escapeHtmlText(selText)}</a>`);
+            } else if (window.getSelection().isCollapsed) {
+                document.execCommand("insertHTML", false, `<a href="${escapeHtmlText(url)}">链接文字</a>`);
+            } else {
+                document.execCommand("createLink", false, url);
+            }
+            afterVisualMutation();
+        });
+
+        ve.addEventListener("input", () => { if (!syncingVisual) afterVisualMutation(); });
+        ve.addEventListener("mouseup", saveVisualSelection);
+        ve.addEventListener("keyup", saveVisualSelection);
+        document.addEventListener("selectionchange", () => {
+            if (!sourceMode) saveVisualSelection();
+        });
+        ve.addEventListener("click", (e) => {
+            if (e.target.tagName === "IMG") selectImage(e.target);
+            else if (!e.target.closest("#imgBubble")) hideImgBubble();
+        });
+        ve.addEventListener("paste", (e) => {
+            const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+            if (files.length) {
+                e.preventDefault();
+                addImages(files);
+                return;
+            }
+            const txt = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+            if (txt) {
+                e.preventDefault();
+                document.execCommand("insertText", false, txt);
+                afterVisualMutation();
+            }
+        });
+        ve.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") { hideImgBubble(); return; }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); execVisual("bold"); }
+            else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") { e.preventDefault(); execVisual("italic"); }
+            else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); syncVisualToSource(false); writeDraft(true); }
+        });
+
+        const bubble = $("#imgBubble");
+        bubble.addEventListener("mousedown", (e) => e.preventDefault());
+        bubble.querySelectorAll("[data-img-align]").forEach((btn) => {
+            btn.addEventListener("click", () => setSelectedImageAlign(btn.dataset.imgAlign));
+        });
+        bubble.querySelectorAll("[data-img-w]").forEach((btn) => {
+            btn.addEventListener("click", () => setSelectedImageWidth(Number(btn.dataset.imgW)));
+        });
+        $("#imgCaptionBtn").addEventListener("click", () => {
+            if (!selectedImg) return;
+            const fig = ensureImageFigure(selectedImg);
+            let cap = fig.querySelector("figcaption");
+            if (cap) {
+                cap.remove();
+                renderBubbleState();
+                afterVisualMutation();
+                return;
+            }
+            cap = document.createElement("figcaption");
+            cap.style.marginTop = "8px";
+            cap.style.fontSize = "13px";
+            cap.style.fontFamily = "inherit";
+            cap.style.color = "var(--card-dim)";
+            cap.style.textAlign = "inherit";
+            fig.appendChild(cap);
+            const r = document.createRange();
+            r.selectNodeContents(cap);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(r);
+            positionImgBubble();
+            afterVisualMutation();
+        });
+        $("#imgRemoveBtn").addEventListener("click", () => {
+            if (!selectedImg) return;
+            const fig = selectedImg.closest("figure") || selectedImg;
+            const next = document.createElement("p");
+            next.innerHTML = "<br>";
+            fig.replaceWith(next);
+            hideImgBubble();
+            afterVisualMutation();
+        });
+        document.addEventListener("click", (e) => {
+            if (!e.target.closest("#imgBubble") && e.target.tagName !== "IMG") {
+                if (selectedImg && !ve.contains(e.target)) hideImgBubble();
+            }
+        });
+        window.addEventListener("scroll", positionImgBubble, true);
+        window.addEventListener("resize", positionImgBubble);
+
         $("#uploadMusicBtn").addEventListener("click", () => $("#musicPicker").click());
         $("#musicPicker").addEventListener("change", (e) => {
             if (e.target.files.length) uploadTracks(e.target.files);
@@ -1198,6 +1890,8 @@
 
     async function init() {
         bindEvents();
+        renderVisualFromMarkdown("");
+        updateEditorLayout();
         let hashParams = null;
         if (location.hash && location.hash.length > 1) {
             const p = new URLSearchParams(location.hash.slice(1));
