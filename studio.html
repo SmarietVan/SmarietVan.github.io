@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex, nofollow">
+    <title>写作后台 - Terminus</title>
+    <link rel="stylesheet" href="assets/css/studio.css?v=1">
+</head>
+<body>
+
+<header class="st-top">
+    <div class="st-top-left">
+        <a class="st-brand" href="studio.html">Terminus <span>写作后台</span></a>
+        <nav class="st-nav">
+            <button type="button" class="st-nav-btn active" data-view="posts">文章</button>
+            <button type="button" class="st-nav-btn" data-view="music">音乐</button>
+            <a href="admin.html" target="_blank" rel="noopener">评论审核 ↗</a>
+            <a href="settings.html" target="_blank" rel="noopener">站点设置 ↗</a>
+        </nav>
+    </div>
+    <div class="st-top-right">
+        <a class="st-site-link" href="index.html" target="_blank" rel="noopener">查看公开站点 ↗</a>
+        <span id="authBadge" class="st-auth-badge hidden"></span>
+        <button id="logoutBtn" class="st-btn st-btn-ghost hidden" type="button">退出登录</button>
+    </div>
+</header>
+
+<!-- 独立登录卡片 -->
+<main id="loginView" class="st-login-wrap">
+    <section class="st-login-card">
+        <h1>登录写作后台</h1>
+        <p class="st-sub">这里与公开主页完全分离。公开页不读取 token，也不会出现任何编辑按钮。</p>
+        <div id="loginNotice" class="st-notice hidden"></div>
+        <label class="st-label" for="tokenInput">GitHub Personal Access Token（classic）</label>
+        <input type="password" id="tokenInput" class="st-input" placeholder="ghp_..." autocomplete="off">
+        <ul class="st-help-list">
+            <li><a href="https://github.com/settings/tokens/new?scopes=public_repo" target="_blank" rel="noopener">新建 classic token（已预选 public_repo 权限）↗</a></li>
+            <li>Expiration 到期后需要换新 token；网络异常不会清除本机 token。</li>
+            <li>若本机还存有旧版 token，会自动尝试迁移登录，同时供评论审核/站点设置页使用。</li>
+        </ul>
+        <button type="button" id="loginBtn" class="st-btn st-btn-primary st-btn-block">验证并登录</button>
+        <p id="loginHint" class="st-muted">粘贴 token 后登录，支持在输入框按 Enter。</p>
+    </section>
+</main>
+
+<!-- 文章工作台 -->
+<main id="postsView" class="st-workspace hidden">
+    <aside class="st-sidebar">
+        <div class="st-side-head">
+            <button id="newPostBtn" type="button" class="st-btn st-btn-primary">＋ 新建文章</button>
+            <button id="refreshBtn" type="button" class="st-btn st-btn-ghost" title="从 GitHub 重新拉取">↻</button>
+        </div>
+        <input type="text" id="postSearch" class="st-input st-search" placeholder="搜索标题或正文…">
+        <div id="postList" class="st-post-list"></div>
+    </aside>
+
+    <section class="st-editor">
+        <div class="st-ed-toolbar">
+            <div class="st-ed-status">
+                <span id="edModeLabel" class="st-mode-pill">新文章</span>
+                <span id="draftStatus" class="st-muted">尚未修改</span>
+            </div>
+            <div class="st-ed-actions">
+                <button id="previewToggle" type="button" class="st-btn st-btn-ghost">分栏预览</button>
+                <button id="saveDraftBtn" type="button" class="st-btn st-btn-ghost">存本地草稿</button>
+                <button id="deletePostBtn" type="button" class="st-btn st-btn-danger hidden">删除</button>
+                <button id="publishBtn" type="button" class="st-btn st-btn-primary">发布上线</button>
+            </div>
+        </div>
+        <div id="draftBanner" class="st-draft-banner hidden"></div>
+        <div id="publishBanner" class="st-publish-banner hidden"></div>
+
+        <div class="st-fields">
+            <input type="text" id="fTitle" class="st-title-input" placeholder="文章标题">
+            <div class="st-meta-row">
+                <label>分类 <input type="text" id="fCate" list="cateOptions" value="技术"></label>
+                <datalist id="cateOptions"></datalist>
+                <label>时间 <input type="text" id="fTime" placeholder="YYYY-MM-DD HH:mm"></label>
+                <span class="st-file-hint" id="fileHint">发布时自动生成文件名</span>
+            </div>
+        </div>
+
+        <div class="st-md-tools">
+            <button type="button" class="st-tool-btn" data-md="bold">粗体</button>
+            <button type="button" class="st-tool-btn" data-md="h2">标题</button>
+            <button type="button" class="st-tool-btn" data-md="link">链接</button>
+            <button type="button" class="st-tool-btn" data-md="code">代码块</button>
+            <button type="button" id="uploadImgBtn" class="st-tool-btn st-tool-accent">上传图片</button>
+            <span id="pendingImgsLabel" class="st-pending-label hidden"></span>
+            <span class="st-muted st-paste-tip">支持 Ctrl+V 粘贴截图，图片随发布一起提交</span>
+            <input type="file" id="imgPicker" accept="image/*" multiple hidden>
+        </div>
+
+        <div class="st-editor-split" id="editorSplit">
+            <textarea id="fContent" class="st-md-input" spellcheck="false" placeholder="用 Markdown 写作…"></textarea>
+            <div id="previewPane" class="st-preview md-body hidden"></div>
+        </div>
+    </section>
+</main>
+
+<!-- 音乐管理 -->
+<main id="musicView" class="st-music-wrap hidden">
+    <section class="st-music-card">
+        <div class="st-music-head">
+            <div>
+                <h2>音乐盒曲目</h2>
+                <p class="st-muted">音频文件与歌单通过单次提交写入仓库，所有访客都能听。</p>
+            </div>
+            <div>
+                <input type="file" id="musicPicker" accept="audio/*" multiple hidden>
+                <button type="button" id="uploadMusicBtn" class="st-btn st-btn-primary">上传歌曲</button>
+            </div>
+        </div>
+        <div id="musicStatus" class="st-muted">尚未加载</div>
+        <ul id="musicList" class="st-music-list"></ul>
+    </section>
+</main>
+
+<div id="toastBox" class="st-toast-box" aria-live="polite"></div>
+
+<script src="assets/js/marked.min.js"></script>
+<script src="assets/js/studio.js?v=1"></script>
+</body>
+</html>

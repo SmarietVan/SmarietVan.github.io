@@ -93,6 +93,7 @@ const Session = {
                 return false;
             }
             this.login = me.login;
+            document.documentElement.classList.add("owner");
             return true;
         } catch {
             this.token = null;
@@ -923,15 +924,6 @@ const RepoPosts = {
     },
 };
 
-/* 更新日志索引 posts/index.json（同源加载依赖它列目录） */
-async function updatePostsIndex({ add, remove } = {}) {
-    let idx = [];
-    try { idx = await fetch("posts/index.json?t=" + Date.now()).then((r) => (r.ok ? r.json() : [])); } catch { /* 视为空 */ }
-    if (remove) idx = idx.filter((f) => f !== remove + ".md");
-    if (add && !idx.includes(add + ".md")) idx.push(add + ".md");
-    return Session.commitFiles([{ path: "posts/index.json", text: JSON.stringify(idx) }], "📝 更新日志索引");
-}
-
 /* 任意日志（仓库/本地）统一取 meta */
 function metaOf(id) { return Store.getMeta(id); }
 
@@ -994,587 +986,154 @@ async function pageHome() {
 }
 
 /* ============================================================
-   日志列表页
+   日志列表页（公开只读）
    ============================================================ */
-async function pageBlog() {
-    let tab = "public";      // public | private
+function pageBlog() {
     let cateFilter = null;
-    let monthFilter = null;  // "2025-01"
+    let monthFilter = null;
     let year = new Date().getFullYear();
 
     const listEl = document.getElementById("blogList");
     const cateEl = document.getElementById("cateList");
-    const loggedIn = await Session.check();
-    const repoPosts = await RepoPosts.load();
 
-    function localPosts() {
-        return Store.data.posts.filter((p) => !p.deleted && !p.draft && p.priv);
-    }
+    RepoPosts.load().then((posts) => {
+        posts.sort((a, b) => b.time.localeCompare(a.time));
 
-    function visible(p) {
-        if (cateFilter && p.cate !== cateFilter) return false;
-        if (monthFilter && !p.time.startsWith(monthFilter)) return false;
-        return true;
-    }
-
-    function renderList() {
-        let posts, isRepo;
-        if (tab === "private") {
-            posts = localPosts();
-            isRepo = false;
-        } else {
-            posts = repoPosts;
-            isRepo = true;
+        function visible(p) {
+            if (cateFilter && p.cate !== cateFilter) return false;
+            if (monthFilter && !p.time.startsWith(monthFilter)) return false;
+            return true;
         }
-        posts = posts.filter(visible).sort((a, b) => b.time.localeCompare(a.time));
 
-        if (!posts.length) {
-            listEl.innerHTML = `<div class="empty-state">${tab === "private" ? "还没有私密日记" : "这里暂时还没有公开日志"}</div>`;
-            return;
+        function renderList() {
+            const filtered = posts.filter(visible);
+            if (!filtered.length) {
+                listEl.innerHTML = `<div class="empty-state">没有符合条件的日志</div>`;
+                return;
+            }
+            listEl.innerHTML = filtered.map((p) => {
+                const plain = stripMd(p.content);
+                return `
+                <li class="blog-entry">
+                    <a class="blog-entry-title" href="post.html?id=${encodeURIComponent(p.id)}">${esc(p.title)}</a>
+                    <p class="blog-entry-summary">${esc(plain.slice(0, 200))}</p>
+                    <div class="blog-entry-meta">
+                        <span>${esc(p.time)}</span>
+                        <span>分类：${esc(p.cate)}</span>
+                    </div>
+                </li>`;
+            }).join("");
         }
-        listEl.innerHTML = posts.map((p) => {
-            const plain = stripMd(p.content);
-            const meta = metaOf(p.id);
-            const ops = !isRepo || loggedIn
-                ? `<span><a href="editor.html?id=${encodeURIComponent(p.id)}">编辑</a></span>
-                   <span><a data-del="${esc(p.id)}" style="cursor:pointer">删除</a></span>`
-                : "";
-            return `
-            <li class="blog-entry">
-                <a class="blog-entry-title" href="post.html?id=${encodeURIComponent(p.id)}">${p.priv ? "🔒 " : ""}${esc(p.title)}</a>
-                <p class="blog-entry-summary">${esc(plain.slice(0, 200))}</p>
-                <div class="blog-entry-meta">
-                    <span>${esc(p.time)}</span>
-                    <span>分类：${esc(p.cate)}</span>
-                    ${ops}
-                </div>
-            </li>`;
-        }).join("");
 
-        listEl.querySelectorAll("[data-del]").forEach((a) => {
-            a.addEventListener("click", async () => {
-                const id = a.dataset.del;
-                if (isRepo) {
-                    if (!confirm("确定从仓库删除这篇日志吗？（直接删除，不进回收站）")) return;
-                    const r = await Session.deletePost(`posts/${id}.md`);
-                    if (r.ok) {
-                        toast("已删除，稍等部署生效");
-                        const ir = await updatePostsIndex({ remove: id });
-                        if (!ir || !ir.ok) toast("⚠️ 索引更新失败，若列表出现空壳条目请刷新重试删除");
-                        const i = repoPosts.findIndex((p) => p.id === id);
-                        if (i >= 0) repoPosts.splice(i, 1);
-                        renderAll();
-                    } else {
-                        toast("删除失败：" + (r.error || "未知错误"));
-                    }
-                } else {
-                    if (confirm("确定删除这篇日志吗？（会放入回收站）")) {
-                        Store.updatePost(id, { deleted: true });
-                        toast("已放入回收站");
-                        renderAll();
-                    }
-                }
+        function renderCates() {
+            const counts = new Map();
+            posts.forEach((p) => counts.set(p.cate, (counts.get(p.cate) || 0) + 1));
+            const items = [["全部日志", posts.length, null]]
+                .concat([...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => [c, n, c]));
+            cateEl.innerHTML = items.map(([name, n, val]) =>
+                `<li data-cate="${esc(val ?? "")}" ${cateFilter === val ? 'style="color:var(--accent)"' : ""}>
+                    <span>${esc(name)}</span><span>(${n})</span>
+                </li>`).join("");
+            cateEl.querySelectorAll("li").forEach((li) => {
+                li.addEventListener("click", () => {
+                    cateFilter = li.dataset.cate || null;
+                    renderAll();
+                });
             });
-        });
-    }
-
-    function allVisiblePosts() {
-        return repoPosts.concat(localPosts());
-    }
-
-    function renderCates() {
-        const posts = allVisiblePosts();
-        const items = [["全部日志", posts.length, null]]
-            .concat(Store.data.cates.map((c) => [c, posts.filter((p) => p.cate === c).length, c]));
-        cateEl.innerHTML = items.map(([name, n, val]) =>
-            `<li data-cate="${val ?? ""}" ${cateFilter === val ? 'style="color:var(--link)"' : ""}>
-                <span>${esc(name)}</span><span>(${n})</span>
-            </li>`).join("");
-        cateEl.querySelectorAll("li").forEach((li) => {
-            li.addEventListener("click", () => {
-                cateFilter = li.dataset.cate || null;
-                renderAll();
-            });
-        });
-    }
-
-    function renderArchive() {
-        document.getElementById("yrLabel").textContent = year + "年";
-        const box = document.getElementById("archiveMonths");
-        box.innerHTML = "";
-        for (let m = 1; m <= 12; m++) {
-            const key = `${year}-${String(m).padStart(2, "0")}`;
-            const n = allVisiblePosts().filter((p) => p.time.startsWith(key)).length;
-            const cell = document.createElement("span");
-            cell.textContent = n ? `${m}月(${n})` : `${m}月`;
-            if (monthFilter === key) cell.style.color = "var(--link)";
-            cell.addEventListener("click", () => {
-                monthFilter = monthFilter === key ? null : key;
-                renderAll();
-            });
-            box.appendChild(cell);
         }
-    }
 
-    function renderAll() { renderList(); renderCates(); renderArchive(); }
+        function renderArchive() {
+            document.getElementById("yrLabel").textContent = year + "年";
+            const box = document.getElementById("archiveMonths");
+            box.innerHTML = "";
+            for (let m = 1; m <= 12; m++) {
+                const key = `${year}-${String(m).padStart(2, "0")}`;
+                const n = posts.filter((p) => p.time.startsWith(key)).length;
+                const cell = document.createElement("span");
+                cell.textContent = n ? `${m}月(${n})` : `${m}月`;
+                if (monthFilter === key) cell.style.color = "var(--accent)";
+                cell.addEventListener("click", () => {
+                    monthFilter = monthFilter === key ? null : key;
+                    renderAll();
+                });
+                box.appendChild(cell);
+            }
+        }
 
-    /* Tab 切换 */
-    document.querySelectorAll(".ptab[data-tab]").forEach((t) => {
-        t.addEventListener("click", () => {
-            document.querySelectorAll(".ptab[data-tab]").forEach((x) => x.classList.remove("active"));
-            t.classList.add("active");
-            tab = t.dataset.tab;
-            renderList();
-        });
+        function renderAll() { renderList(); renderCates(); renderArchive(); }
+        document.getElementById("yrPrev").addEventListener("click", () => { year--; renderArchive(); });
+        document.getElementById("yrNext").addEventListener("click", () => { year++; renderArchive(); });
+        renderAll();
     });
-
-    document.getElementById("yrPrev").addEventListener("click", () => { year--; renderArchive(); });
-    document.getElementById("yrNext").addEventListener("click", () => { year++; renderArchive(); });
-
-    /* 草稿箱（本地） */
-    document.getElementById("draftBox").addEventListener("click", () => {
-        const drafts = Store.data.posts.filter((p) => p.draft && !p.deleted);
-        const body = drafts.length
-            ? `<ul class="modal-list">${drafts.map((p) => `
-                <li><span class="ml-title">${esc(p.title) || "（无标题）"}</span>
-                    <span class="ml-ops">
-                        <a href="editor.html?id=${p.id}">继续编辑</a>
-                        <a data-hard="${p.id}" style="color:#ff7a7a">删除</a>
-                    </span></li>`).join("")}</ul>`
-            : `<div class="modal-empty">草稿箱是空的（草稿只存在本浏览器）</div>`;
-        const { mask } = modal("📄 草稿箱", body);
-        mask.querySelectorAll("[data-hard]").forEach((a) => {
-            a.addEventListener("click", () => {
-                Store.removePost(a.dataset.hard);
-                toast("已删除草稿");
-                mask.remove();
-            });
-        });
-    });
-
-    /* 回收站（本地日志） */
-    document.getElementById("recycleBin").addEventListener("click", () => {
-        const bin = Store.data.posts.filter((p) => p.deleted);
-        const body = bin.length
-            ? `<ul class="modal-list">${bin.map((p) => `
-                <li><span class="ml-title">${esc(p.title)}</span>
-                    <span class="ml-ops">
-                        <a data-restore="${p.id}">恢复</a>
-                        <a data-hard="${p.id}" style="color:#ff7a7a">彻底删除</a>
-                    </span></li>`).join("")}</ul>`
-            : `<div class="modal-empty">回收站是空的（仅回收草稿和私密日记）</div>`;
-        const { mask } = modal("🗑 回收站", body);
-        mask.querySelectorAll("[data-restore]").forEach((a) => {
-            a.addEventListener("click", () => {
-                Store.updatePost(a.dataset.restore, { deleted: false });
-                toast("已恢复");
-                mask.remove();
-                renderAll();
-            });
-        });
-        mask.querySelectorAll("[data-hard]").forEach((a) => {
-            a.addEventListener("click", () => {
-                if (!confirm("彻底删除后无法恢复，确定吗？")) return;
-                Store.removePost(a.dataset.hard);
-                toast("已彻底删除");
-                mask.remove();
-                renderAll();
-            });
-        });
-    });
-
-    /* 分类管理 */
-    document.getElementById("cateManage").addEventListener("click", () => {
-        const body = `
-            <ul class="modal-list">${Store.data.cates.map((c) => `
-                <li><span class="ml-title">${esc(c)}</span>
-                    <span class="ml-ops"><a data-rm="${esc(c)}" style="color:#ff7a7a">删除</a></span></li>`).join("")}
-            </ul>
-            <div style="display:flex;gap:8px;margin-top:12px">
-                <input type="text" id="newCateInput" placeholder="新分类名称" maxlength="10">
-                <button class="btn-blue" id="addCateBtn" style="padding:8px 14px;white-space:nowrap">添加</button>
-            </div>`;
-        const { mask } = modal("分类管理", body);
-        mask.querySelector("#addCateBtn").addEventListener("click", () => {
-            const v = mask.querySelector("#newCateInput").value.trim();
-            if (!v) return;
-            Store.addCate(v);
-            toast("已添加分类");
-            mask.remove();
-            renderAll();
-        });
-        mask.querySelectorAll("[data-rm]").forEach((a) => {
-            a.addEventListener("click", () => {
-                const d = Store.data;
-                d.cates = d.cates.filter((c) => c !== a.dataset.rm);
-                Store.save();
-                if (cateFilter === a.dataset.rm) cateFilter = null;
-                mask.remove();
-                renderAll();
-            });
-        });
-    });
-
-    document.getElementById("blogSetting").addEventListener("click", () => toast("评论审核等设置仅在原版 QQ 空间可用"));
-    document.getElementById("tplBtn").addEventListener("click", () => toast("模板日志是黄钻特权哦（并没有实现）"));
-
-    renderAll();
 }
+
+
 
 /* ============================================================
-   写日志 / 编辑日志
-   ============================================================ */
-async function pageEditor() {
-    const id = getQuery("id");
-    let post = id ? (Store.getPost(id) || await RepoPosts.getById(id)) : null;
-    const isRepoPost = !!(post && post.repo);
-    /* 待发表图片：编辑期间只存本地，发表时才随文章一起提交 */
-    let pendingImages = (post && post.images) || {};
-
-    const titleEl = document.getElementById("edTitle");
-    const cateEl = document.getElementById("edCate");
-    const privEl = document.getElementById("edPriv");
-    const contentEl = document.getElementById("edContent");
-    const loggedIn = await Session.check();
-
-    /* 登录状态栏 */
-    const bar = document.getElementById("loginBar");
-    if (bar) {
-        if (loggedIn) {
-            bar.innerHTML = `✅ 已登录站长账号 <b>${esc(Session.login)}</b>，写完点「发表」会直接上线
-                <a id="logoutBtn" style="margin-left:12px;cursor:pointer">退出</a>`;
-            bar.querySelector("#logoutBtn").addEventListener("click", () => {
-                Session.logout();
-                setTimeout(() => location.reload(), 600);
-            });
-        } else {
-            bar.innerHTML = `这里是站长的写作台 ✍️ 访客请移步 <a href="blog.html">日志列表</a>
-                <a id="loginBtn" style="margin-left:10px;cursor:pointer;color:var(--link)">站长登录</a>`;
-            bar.querySelector("#loginBtn").addEventListener("click", () => Session.login());
-        }
-    }
-
-    function fillCates(selected) {
-        cateEl.innerHTML = Store.data.cates.map((c) =>
-            `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
-    }
-    fillCates(post ? post.cate : Store.data.cates[0]);
-
-    if (post) {
-        document.getElementById("editorTitle").textContent = post.draft ? "编辑草稿" : "编辑日志";
-        document.title = "编辑日志 - SmarietVan的空间";
-        titleEl.value = post.title;
-        privEl.checked = !!post.priv;
-        contentEl.value = post.content;
-        if (isRepoPost) {
-            privEl.checked = false;
-            privEl.disabled = true;
-            privEl.parentElement.title = "已发表的公开日志不能转私密，可删除后在私密日记重写";
-        }
-    }
-
-    document.getElementById("edNewCate").addEventListener("click", () => {
-        const name = prompt("新分类名称：");
-        if (!name || !name.trim()) return;
-        Store.addCate(name.trim());
-        fillCates(name.trim());
-    });
-
-    function collect() {
-        const title = titleEl.value.trim();
-        const content = contentEl.value.trim();
-        if (!title) { toast("标题还没写呢"); return null; }
-        if (!content) { toast("正文还没写呢"); return null; }
-        return { title, content, cate: cateEl.value, priv: privEl.checked };
-    }
-
-    /* 发表 */
-    document.getElementById("edPublish").addEventListener("click", async () => {
-        const p = collect();
-        if (!p) return;
-
-        /* 私密 → 永远只存本地 */
-        if (p.priv) {
-            if (post && !isRepoPost) Store.updatePost(post.id, { ...p, draft: false });
-            else Store.addPost({ ...p, draft: false });
-            toast("私密日记已保存（仅本浏览器可见）");
-            setTimeout(() => (location.href = "blog.html"), 700);
-            return;
-        }
-
-        /* 公开 + 已登录 → 图片和文章合成一个 commit 提交到仓库 */
-        if (Session.ready && loggedIn) {
-            const pid = isRepoPost ? post.id : newPostId();
-            let md = RepoPosts.buildMd({ ...p, time: post ? post.time : Store.now() });
-
-            const files = [];
-            for (const [key, img] of Object.entries(pendingImages)) {
-                files.push({ path: img.path, base64: img.dataURL.split(",")[1] });
-                md = md.split(`pending:${key}`).join(img.path);
-            }
-            files.push({ path: `posts/${pid}.md`, text: md });
-            let postIdx = [];
-            try { postIdx = await fetch("posts/index.json?t=" + Date.now()).then((r) => (r.ok ? r.json() : [])); } catch { /* 视为空 */ }
-            if (!postIdx.includes(pid + ".md")) postIdx.push(pid + ".md");
-            files.push({ path: "posts/index.json", text: JSON.stringify(postIdx) });
-
-            const imgCount = files.length - 1;
-            toast(imgCount ? `正在提交（含 ${imgCount} 张图片）……` : "正在提交到仓库……");
-            const r = await Session.commitFiles(files, `📝 ${isRepoPost ? "更新" : "发布"}日志 ${p.title}`);
-            if (r.ok) {
-                if (post && !isRepoPost) Store.removePost(post.id); // 草稿发表后移除本地
-                pendingImages = {};
-                RepoPosts.list = null;
-                toast("已提交，稍等片刻自动上线");
-                setTimeout(() => (location.href = "post.html?id=" + encodeURIComponent(pid)), 900);
-            } else {
-                toast("提交失败：" + (r.error || "未知错误"));
-            }
-            return;
-        }
-
-        /* 公开 + 未登录/未部署 → 导出 Markdown 手动提交 */
-        const pid = isRepoPost ? post.id : newPostId();
-        const md = RepoPosts.buildMd({ ...p, time: post ? post.time : Store.now() });
-        const imgNote = Object.keys(pendingImages).length
-            ? `<p style="color:#ffb347;margin-bottom:10px">⚠️ 本文含 ${Object.keys(pendingImages).length} 张插图，导出发布不会携带图片，建议点「站长登录」后直接发表。</p>`
-            : "";
-        modal("导出 Markdown（手动发布）", `
-            ${imgNote}
-            <p style="margin-bottom:10px;color:var(--card-dim)">
-                未登录站长账号，无法直接提交。把下面内容保存为
-                <b style="color:var(--accent)">posts/${esc(pid)}.md</b>，
-                push 到仓库即可发布：
-            </p>
-            <textarea rows="12" id="exportMd" style="width:100%">${esc(md)}</textarea>
-            <div class="modal-actions" style="padding:14px 0 0;border:none">
-                <button class="btn-plain" id="copyMd">复制内容</button>
-            </div>`);
-        document.getElementById("copyMd").addEventListener("click", () => {
-            const ta = document.getElementById("exportMd");
-            ta.select();
-            (navigator.clipboard?.writeText(ta.value) || Promise.reject())
-                .then(() => toast("已复制"))
-                .catch(() => { document.execCommand("copy"); toast("已复制"); });
-        });
-    });
-
-    /* 存草稿（永远本地，连同待发表图片） */
-    document.getElementById("edDraft").addEventListener("click", () => {
-        const p = collect();
-        if (!p) return;
-        const payload = { ...p, draft: true, images: pendingImages };
-        if (post && !isRepoPost) Store.updatePost(post.id, payload);
-        else Store.addPost(payload);
-        toast("已存入草稿箱（仅本浏览器）");
-        setTimeout(() => (location.href = "blog.html"), 700);
-    });
-
-    /* 代码块：把选中文本（或当前行）包进 ``` 围栏 */
-    function wrapSelection(before, after) {
-        const ta = contentEl;
-        const s = ta.selectionStart ?? ta.value.length;
-        const e = ta.selectionEnd ?? s;
-        ta.value = ta.value.slice(0, s) + before + ta.value.slice(s, e) + after + ta.value.slice(e);
-        ta.focus();
-        ta.selectionStart = s + before.length;
-        ta.selectionEnd = e + before.length;
-        if (!previewArea.classList.contains("hidden")) renderPreview();
-    }
-
-    document.getElementById("edCode").addEventListener("click", () => {
-        const ta = contentEl;
-        const s = ta.selectionStart ?? 0;
-        const e = ta.selectionEnd ?? s;
-        const sel = ta.value.slice(s, e) || "把代码 / 图示粘贴到这里";
-        ta.value = ta.value.slice(0, s) + "```\n" + sel + "\n```" + ta.value.slice(e);
-        ta.focus();
-        if (!previewArea.classList.contains("hidden")) renderPreview();
-        toast("已包上代码围栏");
-    });
-
-    document.getElementById("edTable").addEventListener("click", () => {
-        wrapSelection("\n\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n|  |  |  |\n\n", "");
-    });
-
-    document.getElementById("edCancel").addEventListener("click", () => history.back());
-
-    /* 插入图片：编辑期只存本地并立刻可预览，发表时才随文章一起上传 */
-    const imgPicker = document.createElement("input");
-    imgPicker.type = "file";
-    imgPicker.accept = "image/*";
-    imgPicker.id = "imgPicker";
-    imgPicker.hidden = true;
-    document.body.appendChild(imgPicker);
-
-    document.getElementById("edImage").addEventListener("click", () => imgPicker.click());
-
-    imgPicker.addEventListener("change", async () => {
-        const file = imgPicker.files[0];
-        imgPicker.value = "";
-        if (!file) return;
-        if (file.size > 10 * 1024 * 1024) { toast("图片限 10MB"); return; }
-        const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
-        const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-        const dataURL = await fileToDataURL(file); // 压缩到 1000px 内
-        pendingImages[key] = { path: `assets/img/posts/${key}.${ext}`, dataURL };
-        const md = `\n![${file.name.replace(/\.\w+$/, "")}](pending:${key})\n`;
-        const ta = contentEl;
-        const pos = ta.selectionStart ?? ta.value.length;
-        ta.value = ta.value.slice(0, pos) + md + ta.value.slice(pos);
-        if (!previewArea.classList.contains("hidden")) renderPreview();
-        toast("图片已插入（发表时才会上传）");
-    });
-
-    /* 预览切换（开着预览时实时刷新） */
-    const previewArea = document.getElementById("previewArea");
-    const previewBtn = document.getElementById("edPreviewBtn");
-
-    function renderPreview() {
-        let md = contentEl.value || "*（还没有内容）*";
-        // 待发表图片：替换成本地 dataURL 立即预览
-        md = md.replace(/\(pending:([\w-]+)\)/g, (m, k) =>
-            "(" + (pendingImages[k] ? pendingImages[k].dataURL : m) + ")");
-        if (typeof marked !== "undefined") {
-            previewArea.innerHTML = mdToHtml(md);
-        } else {
-            renderMd(previewArea, md);
-        }
-    }
-
-    previewBtn.addEventListener("click", () => {
-        const showing = !previewArea.classList.contains("hidden");
-        if (showing) {
-            previewArea.classList.add("hidden");
-            contentEl.classList.remove("hidden");
-            previewBtn.textContent = "👁 预览";
-        } else {
-            renderPreview();
-            contentEl.classList.add("hidden");
-            previewArea.classList.remove("hidden");
-            previewBtn.textContent = "✏️ 继续编辑";
-        }
-    });
-
-    contentEl.addEventListener("input", () => {
-        if (!previewArea.classList.contains("hidden")) renderPreview();
-    });
-}
-
-function newPostId() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${Math.random().toString(36).slice(2, 5)}`;
-}
-
-/* ============================================================
-   日志详情页
+   日志详情页（公开只读）
    ============================================================ */
 async function pagePost() {
     const id = getQuery("id");
     const box = document.getElementById("postDetail");
+    const post = await RepoPosts.getById(id);
 
-    const local = Store.getPost(id);
-    const post = local || await RepoPosts.getById(id);
-
-    if (!post || post.deleted) {
-        box.innerHTML = `<div class="empty-state">这篇日志不存在、已被删除，或刚提交还在部署中（稍后刷新试试）<br><br><a href="blog.html">« 返回日志列表</a></div>`;
+    if (!post) {
+        box.innerHTML = `<div class="empty-state">这篇日志不存在或已被删除<br><br><a href="blog.html">« 返回日志列表</a></div>`;
         return;
     }
 
-    const isRepo = !!post.repo;
-    const meta = metaOf(id);
     document.title = post.title + " - " + SiteCfg.spaceName();
 
-    const loggedIn = isRepo ? await Session.check() : true;
-
-    function render() {
-        const tools = loggedIn
-            ? `<a href="editor.html?id=${encodeURIComponent(id)}">✏️ 编辑</a>
-               <a id="pdDelete" style="color:#ff7a7a;cursor:pointer">🗑 删除</a>`
-            : "";
-        box.innerHTML = `
-            <div class="pd-title">${post.priv ? '<span class="lock-tag">🔒 私密</span> ' : ""}${esc(post.title)}</div>
-            <div class="pd-meta">
-                <span>${esc(post.time)}</span>
-                <span>分类：${esc(post.cate)}</span>
-                <span>阅读 <span id="busuanzi_value_page_pv">--</span></span>
+    box.innerHTML = `
+        <div class="pd-title">${esc(post.title)}</div>
+        <div class="pd-meta">
+            <span>${esc(post.time)}</span>
+            <span>分类：${esc(post.cate)}</span>
+            <span>阅读 <span id="busuanzi_value_page_pv">--</span></span>
+        </div>
+        <div class="pd-content md-body" id="pdContent"></div>
+        <div class="pd-tools">
+            <a href="blog.html">« 返回日志列表</a>
+        </div>
+        <div class="pd-comments" id="comments">
+            <div class="pd-comments-title">评论</div>
+            <div id="commentList"><div class="comment-loading">正在读取评论……</div></div>
+            <div class="comment-form">
+                <a class="btn-blue" style="text-decoration:none;align-self:flex-start" target="_blank" rel="noopener"
+                   href="${GhComments.commentUrl(id, post.title)}">💬 用 GitHub 账号评论</a>
+                <p class="comment-hint">评论会以你的 GitHub 用户名提交，站长审核通过后展示在这里</p>
             </div>
-            <div class="pd-content md-body" id="pdContent"></div>
-            <div class="pd-tools">
-                ${tools}
-                <a href="blog.html">« 返回日志列表</a>
-            </div>
-            <div class="pd-comments" id="comments">
-                <div class="pd-comments-title">评论</div>
-                <div id="commentList"><div class="comment-loading">正在读取评论……</div></div>
-                <div class="comment-form">
-                    <a class="btn-blue" style="text-decoration:none;align-self:flex-start" target="_blank" rel="noopener"
-                       href="${GhComments.commentUrl(id, post.title)}">💬 用 GitHub 账号评论</a>
-                    <p class="comment-hint">评论会以你的 GitHub 用户名提交，站长审核通过后展示在这里</p>
-                </div>
-            </div>`;
+        </div>`;
 
-        /* 异步加载已通过的评论 */
-        GhComments.approved(id).then((list) => {
-            const box = document.getElementById("commentList");
-            if (!box) return;
-            if (!list.length) {
-                box.innerHTML = '<div style="font-size:13px;color:var(--card-dim);padding:6px 0">还没有已通过的评论，来抢沙发～</div>';
-                return;
-            }
-            box.innerHTML = list.map((c) => `
-                <div class="comment-item">
-                    <img class="ci-avatar gh" src="${c.avatar}" alt="" loading="lazy">
-                    <div class="ci-body">
-                        <a class="ci-name" href="${c.url}" target="_blank" rel="noopener">${esc(c.author)}<span class="ci-time">${esc(c.time)}</span></a>
-                        <div class="ci-text">${esc(c.text)}</div>
-                    </div>
-                </div>`).join("");
-            const title = document.querySelector(".pd-comments-title");
-            if (title) title.textContent = `评论（${list.length}）`;
-        });
-
-        renderMd(document.getElementById("pdContent"), post.content);
-        initPostImageLightbox(document.getElementById("pdContent"));
-
-        const delBtn = document.getElementById("pdDelete");
-        if (delBtn) {
-            delBtn.addEventListener("click", async () => {
-                if (isRepo) {
-                    if (!confirm("确定从仓库删除这篇日志吗？（直接删除，不进回收站）")) return;
-                    const r = await Session.deletePost(`posts/${id}.md`);
-                    if (r.ok) {
-                        RepoPosts.list = null;
-                        toast("已删除，稍等部署生效");
-                        const ir = await updatePostsIndex({ remove: id });
-                        if (!ir || !ir.ok) toast("⚠️ 索引更新失败，若列表出现空壳条目请重新删除一次");
-                        setTimeout(() => (location.href = "blog.html"), 900);
-                    } else {
-                        toast("删除失败：" + (r.error || "未知错误"));
-                    }
-                } else {
-                    if (confirm("确定删除这篇日志吗？（会放入回收站）")) {
-                        Store.updatePost(id, { deleted: true });
-                        toast("已放入回收站");
-                        setTimeout(() => (location.href = "blog.html"), 600);
-                    }
-                }
-            });
+    GhComments.approved(id).then((list) => {
+        const cbox = document.getElementById("commentList");
+        if (!cbox) return;
+        if (!list.length) {
+            cbox.innerHTML = '<div style="font-size:13px;color:var(--card-dim);padding:6px 0">还没有已通过的评论，来抢沙发～</div>';
+            return;
         }
+        cbox.innerHTML = list.map((c) => `
+            <div class="comment-item">
+                <img class="ci-avatar gh" src="${c.avatar}" alt="" loading="lazy">
+                <div class="ci-body">
+                    <a class="ci-name" href="${c.url}" target="_blank" rel="noopener">${esc(c.author)}<span class="ci-time">${esc(c.time)}</span></a>
+                    <div class="ci-text">${esc(c.text)}</div>
+                </div>
+            </div>`).join("");
+        const title = document.querySelector(".pd-comments-title");
+        if (title) title.textContent = `评论（${list.length}）`;
+    });
 
-    }
+    renderMd(document.getElementById("pdContent"), post.content);
+    initPostImageLightbox(document.getElementById("pdContent"));
 
-    /* 真实阅读量：不蒜子页面级 PV（按 URL 计数，PJAX 跳转也注入计数） */
     if (window.__bszForPost !== id) {
         window.__bszForPost = id;
-        const s = document.createElement("script");
-        s.src = "//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js";
-        s.async = true;
-        document.body.appendChild(s);
+        const sc = document.createElement("script");
+        sc.src = "//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js";
+        sc.async = true;
+        document.body.appendChild(sc);
     }
-
-    render();
 }
 
 /* ============================================================
@@ -1604,131 +1163,20 @@ function fileToDataURL(file) {
     });
 }
 
-function pickPhotos(onDone) {
-    const picker = document.getElementById("filePicker");
-    picker.value = "";
-    picker.onchange = async () => {
-        const files = [...picker.files];
-        if (!files.length) return;
-        let ok = 0;
-        for (const f of files) {
-            try {
-                const src = await fileToDataURL(f);
-                if (onDone(f.name.replace(/\.\w+$/, ""), src) !== false) ok++;
-                else { toast("浏览器存储空间不足，部分照片未保存"); break; }
-            } catch { /* 跳过坏文件 */ }
-        }
-        if (ok) toast(`已上传 ${ok} 张照片`);
-    };
-    picker.click();
-}
-
-async function pageAlbum() {
+function pageAlbum() {
     const grid = document.getElementById("albumGrid");
-    const isOwner = Session.ready ? await Session.check() : false;
-    if (isOwner) document.documentElement.classList.add("owner");
-
-    function render() {
-        const albums = Store.data.albums.filter((a) => !a.deleted && (isOwner || a.photos.length > 0));
-        if (!albums.length) {
-            grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${isOwner ? "还没有相册，点上方「创建相册」建一个吧" : "相册还在整理中，欢迎先去 <a href=\"blog.html\">日志</a> 坐坐"}</div>`;
-            return;
-        }
-        grid.innerHTML = albums.map((a) => {
-            const cover = a.photos.length
-                ? `<img src="${a.photos[0].src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:4px" alt="">`
-                : "📷";
-            return `
-            <a class="photo-album" href="album-view.html?id=${a.id}">
-                <div class="photo-cover">${cover}<span class="photo-num">${a.photos.length}</span></div>
-                <div class="photo-name">${esc(a.name)} ${a.lock ? '<span class="lock">🔒</span>' : ""}</div>
-            </a>`;
-        }).join("");
+    const albums = Store.data.albums.filter((a) => !a.deleted && a.photos.length > 0);
+    if (!albums.length) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">相册还在整理中，欢迎先去 <a href="blog.html">日志</a> 坐坐</div>`;
+        return;
     }
-
-    /* 创建相册 */
-    document.getElementById("createAlbumBtn").addEventListener("click", () => {
-        const { mask } = modal("创建相册", `
-            <input type="text" id="naName" placeholder="相册名称" maxlength="20">
-            <label class="checkbox-row"><input type="checkbox" id="naLock"> 加锁（私密相册）</label>
-            <div class="modal-actions" style="padding:14px 0 0;border:none">
-                <button class="btn-blue" id="naOk">创建</button>
-            </div>`);
-        mask.querySelector("#naOk").addEventListener("click", () => {
-            const name = mask.querySelector("#naName").value.trim();
-            if (!name) { toast("相册名不能为空"); return; }
-            Store.addAlbum(name, mask.querySelector("#naLock").checked);
-            toast("相册创建成功");
-            mask.remove();
-            render();
-        });
-    });
-
-    /* 上传照片：先选相册 */
-    document.getElementById("uploadBtn").addEventListener("click", () => {
-        const albums = Store.data.albums.filter((a) => !a.deleted);
-        if (!albums.length) { toast("先创建一个相册再上传吧"); return; }
-        const { mask, close } = modal("上传到哪个相册？", `
-            <ul class="modal-list">${albums.map((a) => `
-                <li><span class="ml-title">${esc(a.name)}</span>
-                    <span class="ml-ops"><a data-pick="${a.id}">选择</a></span></li>`).join("")}</ul>`);
-        mask.querySelectorAll("[data-pick]").forEach((a) => {
-            a.addEventListener("click", () => {
-                const albumId = a.dataset.pick;
-                close();
-                pickPhotos((name, src) => Store.addPhoto(albumId, name, src));
-                setTimeout(render, 300);
-            });
-        });
-    });
-
-    /* 回收站 */
-    document.getElementById("albumRecycle").addEventListener("click", () => {
-        const bin = Store.data.albums.filter((a) => a.deleted);
-        const body = bin.length
-            ? `<ul class="modal-list">${bin.map((a) => `
-                <li><span class="ml-title">${esc(a.name)}（${a.photos.length}张）</span>
-                    <span class="ml-ops">
-                        <a data-restore="${a.id}">恢复</a>
-                        <a data-hard="${a.id}" style="color:#ff7a7a">彻底删除</a>
-                    </span></li>`).join("")}</ul>`
-            : `<div class="modal-empty">回收站是空的</div>`;
-        const { mask } = modal("🗑 相册回收站", body);
-        mask.querySelectorAll("[data-restore]").forEach((a) => {
-            a.addEventListener("click", () => {
-                Store.updateAlbum(a.dataset.restore, { deleted: false });
-                toast("已恢复");
-                mask.remove();
-                render();
-            });
-        });
-        mask.querySelectorAll("[data-hard]").forEach((a) => {
-            a.addEventListener("click", () => {
-                if (!confirm("彻底删除后无法恢复，确定吗？")) return;
-                const d = Store.data;
-                d.albums = d.albums.filter((x) => x.id !== a.dataset.hard);
-                Store.save();
-                toast("已彻底删除");
-                mask.remove();
-                render();
-            });
-        });
-    });
-
-    document.getElementById("tabPhotos").addEventListener("click", () => {
-        const total = Store.data.albums.filter((a) => !a.deleted).reduce((s, a) => s + a.photos.length, 0);
-        toast(`全部照片共 ${total} 张，点进相册查看`);
-    });
-    document.getElementById("tabVideos").addEventListener("click", () => toast("视频功能暂未开放"));
-    document.getElementById("albumApps").addEventListener("click", () => toast("相册应用是原版 QQ 空间的功能哦"));
-    document.getElementById("displaySettingBtn").addEventListener("click", () => toast("当前为默认封面模式"));
-
-    render();
+    grid.innerHTML = albums.map((a) => `
+        <a class="photo-album" href="album-view.html?id=${a.id}">
+            <div class="photo-cover"><img src="${a.photos[0].src}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:4px" alt=""><span class="photo-num">${a.photos.length}</span></div>
+            <div class="photo-name">${esc(a.name)}</div>
+        </a>`).join("");
 }
 
-/* ============================================================
-   相册详情页
-   ============================================================ */
 function pageAlbumView() {
     const id = getQuery("id");
     const album = Store.getAlbum(id);
@@ -1740,68 +1188,31 @@ function pageAlbumView() {
         return;
     }
 
-    document.getElementById("albumName").textContent = album.name + (album.lock ? " 🔒" : "");
+    document.getElementById("albumName").textContent = album.name;
     document.title = album.name + " - 相册 - " + SiteCfg.spaceName();
 
-    const lb = document.getElementById("lightbox");
-    let currentPhotoId = null;
-
-    function render() {
-        if (!album.photos.length) {
-            grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">还没有照片，点「上传照片」添加吧</div>`;
-            return;
-        }
-        grid.innerHTML = album.photos.map((p) => `
-            <div class="photo-item" data-pid="${p.id}" title="${esc(p.name)}">
-                <img src="${p.src}" alt="${esc(p.name)}">
-            </div>`).join("");
-        grid.querySelectorAll(".photo-item").forEach((el) => {
-            el.addEventListener("click", () => {
-                const p = album.photos.find((x) => x.id === el.dataset.pid);
-                if (!p) return;
-                currentPhotoId = p.id;
-                document.getElementById("lbImg").src = p.src;
-                document.getElementById("lbName").textContent = p.name;
-                lb.classList.remove("hidden");
-            });
-        });
+    if (!album.photos.length) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">这个相册还没有照片</div>`;
+        return;
     }
 
-    document.getElementById("lbClose").addEventListener("click", () => lb.classList.add("hidden"));
-    lb.addEventListener("click", (e) => { if (e.target === lb) lb.classList.add("hidden"); });
-    document.getElementById("lbDelete").addEventListener("click", () => {
-        if (!currentPhotoId) return;
-        Store.delPhoto(album.id, currentPhotoId);
-        lb.classList.add("hidden");
-        toast("照片已删除");
-        render();
-    });
+    const lb = document.getElementById("lightbox");
+    grid.innerHTML = album.photos.map((p) => `
+        <div class="photo-item" data-pid="${p.id}" title="${esc(p.name)}">
+            <img src="${p.src}" alt="${esc(p.name)}" loading="lazy">
+        </div>`).join("");
 
-    document.getElementById("uploadPhotoBtn").addEventListener("click", () => {
-        pickPhotos((name, src) => {
-            const ok = Store.addPhoto(album.id, name, src);
-            render();
-            return ok;
+    grid.querySelectorAll(".photo-item").forEach((el) => {
+        el.addEventListener("click", () => {
+            const p = album.photos.find((x) => x.id === el.dataset.pid);
+            if (!p) return;
+            document.getElementById("lbImg").src = p.src;
+            document.getElementById("lbName").textContent = p.name;
+            lb.classList.remove("hidden");
         });
     });
-
-    document.getElementById("renameAlbumBtn").addEventListener("click", () => {
-        const name = prompt("相册新名称：", album.name);
-        if (!name || !name.trim()) return;
-        Store.updateAlbum(album.id, { name: name.trim() });
-        document.getElementById("albumName").textContent = name.trim() + (album.lock ? " 🔒" : "");
-        toast("已重命名");
-    });
-
-    document.getElementById("deleteAlbumBtn").addEventListener("click", () => {
-        if (confirm(`确定删除相册「${album.name}」吗？（会放入回收站）`)) {
-            Store.updateAlbum(album.id, { deleted: true });
-            toast("已放入回收站");
-            setTimeout(() => (location.href = "album.html"), 600);
-        }
-    });
-
-    render();
+    document.getElementById("lbClose").addEventListener("click", () => lb.classList.add("hidden"));
+    lb.addEventListener("click", (e) => { if (e.target === lb) lb.classList.add("hidden"); });
 }
 
 /* ============================================================
@@ -1890,15 +1301,12 @@ async function pageAdmin() {
 }
 
 /* ============================================================
-   音乐盒
+   音乐盒（公开只读播放）
    ============================================================ */
-async function pageMusic() {
+function pageMusic() {
     const listEl = document.getElementById("trackList");
     const curName = document.getElementById("curName");
-    const curTime = document.getElementById("curTime");
     const bar = document.getElementById("playBar");
-    const fill = document.getElementById("playFill");
-    const loggedIn = await Session.check();
     const audio = Player.audio;
 
     function fmt(s) {
@@ -1908,56 +1316,37 @@ async function pageMusic() {
 
     function renderList() {
         if (!Player.tracks.length) {
-            listEl.innerHTML = `<div class="empty-state">还没有歌曲${loggedIn ? "，点上方「上传歌曲」传几首吧" : ""}</div>`;
+            listEl.innerHTML = `<div class="empty-state">歌单还是空的</div>`;
             return;
         }
         listEl.innerHTML = Player.tracks.map((t, i) => `
             <li class="track-item ${i === Player.idx ? "playing" : ""}" data-i="${i}">
-                <span class="track-no">${i === Player.idx ? "🎵" : i + 1}</span>
+                <span class="track-no">${i === Player.idx ? "♪" : i + 1}</span>
                 <span class="track-name">${esc(t.name)}</span>
-                ${loggedIn ? `<span class="track-del" data-del="${i}" title="删除">🗑</span>` : ""}
             </li>`).join("");
-
         listEl.querySelectorAll(".track-item").forEach((el) => {
-            el.addEventListener("click", (e) => {
-                if (e.target.closest(".track-del")) return;
-                Player.playAt(+el.dataset.i);
-                renderList();
-            });
-        });
-        listEl.querySelectorAll("[data-del]").forEach((el) => {
-            el.addEventListener("click", async () => {
-                const i = +el.dataset.del;
-                const t = Player.tracks[i];
-                if (!confirm(`删除歌曲「${t.name}」？`)) return;
-                toast("正在删除……");
-                const dr = await Session.deleteFile(t.path, `🗑 删除歌曲 ${t.name}`);
-                if (!dr.ok) { toast("删除失败：" + (dr.error || "")); return; }
-                Player.tracks.splice(i, 1);
-                if (Player.idx === i) { audio.pause(); Player.idx = -1; }
-                else if (Player.idx > i) Player.idx--;
-                await Session.commitFiles([{ path: "data/music.json", text: JSON.stringify(Player.tracks, null, 2) }], "🎵 更新歌单");
-                toast("已删除");
-                renderList();
-            });
+            el.addEventListener("click", () => { Player.playAt(+el.dataset.i); });
         });
     }
 
     function syncCur() {
-        curName.textContent = Player.idx >= 0 ? Player.tracks[Player.idx].name : "未在播放";
+        curName.textContent = Player.idx >= 0 && Player.tracks[Player.idx] ? Player.tracks[Player.idx].name : "未在播放";
     }
 
-    document.getElementById("btnPrev").addEventListener("click", () => { Player.prev(); syncCur(); renderList(); });
-    document.getElementById("btnNext").addEventListener("click", () => { Player.next(); syncCur(); renderList(); });
+    document.getElementById("btnPrev").addEventListener("click", () => Player.prev());
+    document.getElementById("btnNext").addEventListener("click", () => Player.next());
     document.getElementById("btnPlay").addEventListener("click", () => Player.toggle());
+    bar.addEventListener("click", (e) => {
+        if (!audio.duration) return;
+        const r = bar.getBoundingClientRect();
+        audio.currentTime = audio.duration * (e.clientX - r.left) / r.width;
+    });
 
-    if (!audio._musicBound) {
-        audio._musicBound = true;
+    if (!audio._musicPageBound) {
+        audio._musicPageBound = true;
         audio.addEventListener("play", () => {
             const b = document.getElementById("btnPlay");
             if (b) b.textContent = "⏸";
-            const cn = document.getElementById("curName");
-            if (cn && Player.idx >= 0) cn.textContent = Player.tracks[Player.idx].name;
         });
         audio.addEventListener("pause", () => {
             const b = document.getElementById("btnPlay");
@@ -1971,111 +1360,16 @@ async function pageMusic() {
             t.textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
         });
         document.addEventListener("player:change", () => {
+            if (!document.body || document.body.dataset.page !== "music") return;
             const cn = document.getElementById("curName");
-            if (cn && Player.idx >= 0) cn.textContent = Player.tracks[Player.idx].name;
+            if (cn) syncCur();
             const tl = document.getElementById("trackList");
-            if (tl) {
-                tl.querySelectorAll(".track-item").forEach((el) => {
-                    el.classList.toggle("playing", +el.dataset.i === Player.idx);
-                    el.querySelector(".track-no").textContent = +el.dataset.i === Player.idx ? "🎵" : (+el.dataset.i + 1);
-                });
-            }
-        });
-    }
-
-    bar.addEventListener("click", (e) => {
-        if (!audio.duration) return;
-        const r = bar.getBoundingClientRect();
-        audio.currentTime = audio.duration * (e.clientX - r.left) / r.width;
-    });
-    document.addEventListener("player:change", () => { syncCur(); renderList(); });
-
-    /* 上传歌曲（站长，多选） */
-    const upBtn = document.getElementById("uploadSongsBtn");
-    if (loggedIn) {
-        const picker = document.createElement("input");
-        picker.type = "file";
-        picker.accept = "audio/*";
-        picker.multiple = true;
-        picker.hidden = true;
-        document.body.appendChild(picker);
-
-        const panel = document.getElementById("uploadPanel");
-        const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
-
-        function showPanel(rows) {
-            panel.classList.remove("hidden");
-            panel.innerHTML = `
-                <div class="up-title">⏫ 正在上传 ${rows.length} 首歌</div>
-                <ul class="up-list">${rows.map((r, i) => `
-                    <li data-row="${i}">
-                        <span class="up-name">${esc(r.name)} <i>${fmtSize(r.size)}</i></span>
-                        <span class="up-state">等待</span>
-                    </li>`).join("")}</ul>
-                <div class="up-step" id="upStep"></div>`;
-        }
-        function setRow(i, text, cls) {
-            const el = panel.querySelector(`[data-row="${i}"] .up-state`);
-            if (el) { el.textContent = text; el.className = "up-state " + (cls || ""); }
-        }
-        function setStep(text) {
-            const el = document.getElementById("upStep");
-            if (el) el.textContent = text;
-        }
-
-        upBtn.addEventListener("click", () => picker.click());
-        picker.addEventListener("change", async () => {
-            const files = [...picker.files].filter((f) => {
-                if (f.size > 30 * 1024 * 1024) { toast(`「${f.name}」超过 30MB，跳过`); return false; }
-                return true;
+            if (tl) tl.querySelectorAll(".track-item").forEach((el) => {
+                el.classList.toggle("playing", +el.dataset.i === Player.idx);
+                const no = el.querySelector(".track-no");
+                if (no) no.textContent = +el.dataset.i === Player.idx ? "♪" : (+el.dataset.i + 1);
             });
-            picker.value = "";
-            if (!files.length) return;
-
-            showPanel(files);
-            const commitFiles = [];
-            for (let i = 0; i < files.length; i++) {
-                const f = files[i];
-                setRow(i, "读取中…", "doing");
-                setStep(`第 1 步 / 共 2 步：读取文件 ${i + 1}/${files.length}`);
-                const dataUrl = await new Promise((res, rej) => {
-                    const fr = new FileReader();
-                    fr.onload = () => res(fr.result);
-                    fr.onerror = rej;
-                    fr.readAsDataURL(f);
-                });
-                const ext = (f.name.split(".").pop() || "mp3").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp3";
-                const path = `assets/music/s-${Date.now().toString(36)}-${i}.${ext}`;
-                commitFiles.push({ path, base64: dataUrl.split(",")[1], _row: i });
-                Player.tracks.push({ name: f.name.replace(/\.\w+$/, ""), path });
-                setRow(i, "已读取，待上传");
-            }
-            commitFiles.push({ path: "data/music.json", text: JSON.stringify(Player.tracks, null, 2) });
-
-            const r = await Session.commitFiles(commitFiles, "🎵 上传歌曲", (stage, i, total) => {
-                if (stage === "blob") {
-                    setStep(`第 2 步 / 共 2 步：上传文件 ${i}/${total}（含歌单配置）`);
-                    const row = commitFiles[i - 1];
-                    if (row && row._row !== undefined) setRow(row._row, "上传中…", "doing");
-                    if (i > 1 && commitFiles[i - 2] && commitFiles[i - 2]._row !== undefined) setRow(commitFiles[i - 2]._row, "已上传 ✓", "done");
-                } else if (stage === "tree") {
-                    setStep("收尾：生成提交……");
-                    commitFiles.forEach((f) => { if (f._row !== undefined) setRow(f._row, "已上传 ✓", "done"); });
-                } else if (stage === "commit") setStep("收尾：创建 commit……");
-                else if (stage === "ref") setStep("收尾：更新分支……");
-            });
-
-            if (r.ok) {
-                setStep("✅ 全部完成，约 1 分钟后访客可听");
-                document.getElementById("upPanel").querySelector(".up-title").textContent = "上传完成";
-                renderList();
-                setTimeout(() => panel.classList.add("hidden"), 5000);
-            } else {
-                setStep("❌ 失败：" + (r.error || "未知错误") + "（可重新上传）");
-            }
         });
-    } else {
-        upBtn.classList.add("owner-only");
     }
 
     syncCur();
@@ -2213,55 +1507,11 @@ SiteCfg.load();
     dress.parentElement.insertBefore(a, dress);
 })();
 
-/* 站长模式：token 校验通过才显示编辑入口 */
-(async function initOwnerMode() {
-    if (!Session.ready) return;
-    if (await Session.check()) document.documentElement.classList.add("owner");
-})();
-
-/* 页脚站长入口（换设备从这里登录） */
-function initOwnerEntry() {
-    const f = document.querySelector(".footer");
-    if (!f || f.querySelector("[data-owner-entry]")) return;
-    const a = document.createElement("a");
-    a.setAttribute("data-owner-entry", "");
-    a.href = "editor.html";
-    a.textContent = "站长入口";
-    a.style.cssText = "margin-left:12px;opacity:.6";
-    f.appendChild(a);
-    const admin = document.createElement("a");
-    admin.href = "admin.html";
-    admin.textContent = "评论审核";
-    admin.className = "owner-only";
-    admin.style.cssText = "margin-left:12px";
-    f.appendChild(admin);
-    const set = document.createElement("a");
-    set.href = "settings.html";
-    set.textContent = "站点设置";
-    set.className = "owner-only";
-    set.style.cssText = "margin-left:12px";
-    f.appendChild(set);
-}
-
-/* ---------- 顶栏音乐上传按钮 → 音乐盒（站长） ---------- */
-(function initMusicUpload() {
-    const player = document.getElementById("musicPlayer");
-    if (!player) return;
-
-    const btn = document.createElement("button");
-    btn.className = "music-play owner-only";
-    btn.textContent = "⬆";
-    btn.title = "去音乐盒上传歌曲（站长）";
-    player.insertBefore(btn, player.firstChild);
-    btn.addEventListener("click", () => (location.href = "music.html"));
-})();
-
 const App = {
     initPage() {
         const fn = {
             home: pageHome,
             blog: pageBlog,
-            editor: pageEditor,
             post: pagePost,
             album: pageAlbum,
             "album-view": pageAlbumView,
@@ -2283,7 +1533,6 @@ const App = {
         document.querySelectorAll(".mobile-menu a").forEach((a) => {
             a.classList.toggle("mm-active", a.getAttribute("href") === activeHref);
         });
-        initOwnerEntry();
     },
 };
 App.initPage();
@@ -2334,6 +1583,7 @@ document.addEventListener("click", (e) => {
     const href = a.getAttribute("href") || "";
     if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
     if (!/\.html($|[#?])/.test(href)) return;
+    if (href.startsWith("studio.html") || href.startsWith("editor.html")) return;
     e.preventDefault();
     PJAX.go(href);
 });
