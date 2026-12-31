@@ -15,11 +15,13 @@
      BRANCH                分支，如 main
      SITE                  站点地址，如 https://smarietvan.github.io
 
+   GitHub OAuth App 回调地址配置为：<Worker 地址>/auth/callback
    路由：
      GET  /auth/login     跳转 GitHub 授权页
-     GET  /auth/callback  OAuth 回调，签发会话，跳回站点
+     GET  /auth/callback  OAuth 回调，签发加密会话，跳回 studio.html#session=...
      GET  /api/me         查询当前登录状态（Header: Authorization: Bearer <session>）
-     POST /api/save       发文/更新 { path, content, sha? }
+     GET  /api/token      凭有效会话换取 GitHub OAuth token（供写作后台单次提交使用）
+     POST /api/save       发文/更新 { path, content, sha? }（早期单文件接口，新后台不使用）
      POST /api/delete     删文 { path, sha }
      POST /api/logout     仅前端清本地凭证即可，此路由仅返回 ok
    ============================================================ */
@@ -169,7 +171,7 @@ export default {
                 // 不是站长：跳回站点并提示
                 return new Response(null, {
                     status: 302,
-                    headers: { Location: `${env.SITE}/editor.html#denied=${encodeURIComponent(login || "unknown")}` },
+                    headers: { Location: `${env.SITE}/studio.html#auth_error=${encodeURIComponent("该 GitHub 账号不是站长（" + (login || "unknown") + "）")}` },
                 });
             }
 
@@ -183,7 +185,7 @@ export default {
             return new Response(null, {
                 status: 302,
                 headers: {
-                    Location: `${env.SITE}/editor.html#session=${session}`,
+                    Location: `${env.SITE}/studio.html#session=${session}`,
                     "Set-Cookie": "oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
                 },
             });
@@ -195,7 +197,14 @@ export default {
             return json(a ? { loggedIn: true, login: a.login } : { loggedIn: false }, 200, origin);
         }
 
-        /* ---- 4. 发文 / 更新 ---- */
+        /* 凭加密会话换取 GitHub OAuth token（写作后台直接用该 token 做单次提交） */
+        if (url.pathname === "/api/token" && req.method === "GET") {
+            const a = await auth(req, env);
+            if (!a) return json({ error: "登录会话已过期，请重新授权" }, 401, origin);
+            return json({ loggedIn: true, login: a.login, token: a.token }, 200, origin);
+        }
+
+        /* ---- 4. 发文 / 更新（旧版单文件接口，保留兼容） ---- */
         if (url.pathname === "/api/save" && req.method === "POST") {
             const a = await auth(req, env);
             if (!a) return json({ error: "未登录或会话已过期" }, 401, origin);

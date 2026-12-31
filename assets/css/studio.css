@@ -308,3 +308,30 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     .st-paste-tip { display: none; }
 }
 .st-login-card #loginHint { margin-top: 12px; }
+
+.st-btn-github { background: #2ea043; color: #ffffff; }
+.st-btn-github:hover:not(:disabled) { background: #3fb950; }
+.st-btn-block { margin-bottom: 0; }
+.st-gh-hint { margin-top: 8px; text-align: center; }
+.st-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 22px 0 2px;
+    color: var(--dim);
+    font-size: 12px;
+}
+.st-divider::before, .st-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.st-worker-cfg {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+}
+.st-worker-cfg summary { cursor: pointer; color: var(--dim); }
+.st-worker-cfg summary:hover { color: var(--accent); }
+.st-worker-cfg p { margin: 10px 0 8px; line-height: 1.6; }
+.st-worker-row { display: flex; gap: 8px; }
+.st-worker-row .st-input { flex: 1; font-family: Consolas, monospace; font-size: 12px; }

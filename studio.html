@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark">
     <meta name="robots" content="noindex, nofollow">
     <title>写作后台 - Terminus</title>
-    <link rel="stylesheet" href="assets/css/studio.css?v=1">
+    <link rel="stylesheet" href="assets/css/studio.css?v=2">
 </head>
 <body>
 
@@ -33,6 +33,17 @@
         <h1>登录写作后台</h1>
         <p class="st-sub">这里与公开主页完全分离。公开页不读取 token，也不会出现任何编辑按钮。</p>
         <div id="loginNotice" class="st-notice hidden"></div>
+        <button type="button" id="githubLoginBtn" class="st-btn st-btn-github st-btn-block">用 GitHub 连接登录</button>
+        <p id="ghLoginHint" class="st-muted st-gh-hint">一键跳转 GitHub 授权，不用手动生成或粘贴 token</p>
+        <details id="workerCfgDetails" class="st-worker-cfg">
+            <summary>首次使用：配置 Worker 地址（部署后只需填一次）</summary>
+            <p class="st-muted">粘贴 Wrangler 部署后打印的 Worker 地址（形如 https://qzone-cms.xxx.workers.dev）：</p>
+            <div class="st-worker-row">
+                <input type="text" id="workerUrlInput" class="st-input" placeholder="https://qzone-cms.xxx.workers.dev">
+                <button type="button" id="saveWorkerUrlBtn" class="st-btn st-btn-ghost">保存并登录</button>
+            </div>
+        </details>
+        <div class="st-divider"><span>或手动粘贴 Token（备用）</span></div>
         <label class="st-label" for="tokenInput">GitHub Personal Access Token（classic）</label>
         <input type="password" id="tokenInput" class="st-input" placeholder="ghp_..." autocomplete="off">
         <ul class="st-help-list">
@@ -121,6 +132,6 @@
 <div id="toastBox" class="st-toast-box" aria-live="polite"></div>
 
 <script src="assets/js/marked.min.js"></script>
-<script src="assets/js/studio.js?v=1"></script>
+<script src="assets/js/studio.js?v=2"></script>
 </body>
 </html>

@@ -9,3 +9,7 @@ OWNER = "SmarietVan"
 REPO = "SmarietVan/SmarietVan.github.io"
 BRANCH = "main"
 SITE = "https://smarietvan.github.io"
+
+# 密钥不要写进本文件，部署后通过命令设置：
+#   npx wrangler secret put GITHUB_CLIENT_SECRET
+#   node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" | npx wrangler secret put SESSION_SECRET

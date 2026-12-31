@@ -9,6 +9,8 @@
         branch: "main",
         tokenKey: "studio-gh-token",
         legacyTokenKey: "qqzone-gh-token",
+        workerUrlKey: "studio-worker-url",
+        oauthSessionKey: "studio-oauth-session",
     };
     const REPO_API = `/repos/${CFG.owner}/${CFG.repo}`;
 
@@ -23,6 +25,7 @@
         imageQueues: new Map(),
         search: "",
         musicAudio: null,
+        authConfig: { workerUrl: "" },
     };
 
     const $ = (sel, root = document) => root.querySelector(sel);
@@ -805,8 +808,110 @@
         if (err && (err.code === "unauthorized" || err.status === 401)) {
             clearTokens();
             state.token = null;
-            showLogin("登录已失效（GitHub 401），请重新粘贴有效 token 登录。");
+            showLogin("登录已失效（GitHub 401），请点击「用 GitHub 连接登录」重新授权，或重新粘贴有效 token。");
         }
+    }
+
+    function normalizeWorkerUrl(raw) {
+        const v = String(raw || "").trim().replace(/\/+$/, "");
+        if (!v) return "";
+        try {
+            const u = new URL(v);
+            const isLocalHttp = u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+            if (u.protocol !== "https:" && !isLocalHttp) return "";
+            return (u.origin + u.pathname).replace(/\/+$/, "");
+        } catch {
+            return "";
+        }
+    }
+
+    function getWorkerBase() {
+        return normalizeWorkerUrl(localStorage.getItem(CFG.workerUrlKey)) || normalizeWorkerUrl(state.authConfig.workerUrl);
+    }
+
+    function updateWorkerUi() {
+        const base = getWorkerBase();
+        const input = $("#workerUrlInput");
+        if (input && !input.value) input.value = base;
+        $("#ghLoginHint").textContent = base
+            ? "一键跳转 GitHub 授权，确认后自动返回后台（不用手贴 token）"
+            : "首次使用需在下方展开填写一次 Worker 地址（部署后由 Wrangler 打印）";
+        if (!base) $("#workerCfgDetails").open = true;
+    }
+
+    async function loadAuthConfig() {
+        try {
+            const r = await fetch("data/auth.json?t=" + Date.now(), { cache: "no-store" });
+            if (r.ok) {
+                const cfg = await r.json();
+                if (cfg && typeof cfg.workerUrl === "string") state.authConfig.workerUrl = cfg.workerUrl;
+            }
+        } catch { /* 无配置文件时用本地保存的 Worker 地址 */ }
+        updateWorkerUi();
+    }
+
+    async function exchangeOAuthSession(session) {
+        const base = getWorkerBase();
+        if (!base) {
+            sessionStorage.removeItem(CFG.oauthSessionKey);
+            showLogin("还没有配置 Worker 地址，请展开下方「首次使用」粘贴一次 Worker 地址。");
+            return false;
+        }
+        $("#githubLoginBtn").disabled = true;
+        $("#githubLoginBtn").textContent = "正在完成 GitHub 登录…";
+        try {
+            let resp;
+            try {
+                resp = await fetch(base + "/api/token", {
+                    headers: { Authorization: "Bearer " + session, Accept: "application/json" },
+                });
+            } catch {
+                showLogin("无法连接登录服务（网络异常）。会话已保留，直接再点一次「用 GitHub 连接登录」即可重试。");
+                $("#githubLoginBtn").textContent = "重试完成 GitHub 登录";
+                return false;
+            }
+            const body = await resp.json().catch(() => ({}));
+            if (resp.status === 401) {
+                sessionStorage.removeItem(CFG.oauthSessionKey);
+                showLogin("GitHub 登录会话已过期，请重新点击「用 GitHub 连接登录」。");
+                return false;
+            }
+            if (!resp.ok || !body.token) {
+                sessionStorage.removeItem(CFG.oauthSessionKey);
+                showLogin(body.error || "GitHub 登录交换失败，请重新点击授权按钮。");
+                return false;
+            }
+            const me = await verifyToken(body.token);
+            state.token = body.token;
+            state.user = me.login;
+            saveTokens(body.token);
+            sessionStorage.removeItem(CFG.oauthSessionKey);
+            enterWorkspace();
+            toast("已通过 GitHub 连接登录");
+            return true;
+        } catch (err) {
+            showLogin(err.message || "GitHub 登录校验失败，请重试。");
+            return false;
+        } finally {
+            $("#githubLoginBtn").disabled = false;
+            if (!sessionStorage.getItem(CFG.oauthSessionKey)) $("#githubLoginBtn").textContent = "用 GitHub 连接登录";
+        }
+    }
+
+    async function onGitHubLoginClick() {
+        const pending = sessionStorage.getItem(CFG.oauthSessionKey);
+        const base = getWorkerBase();
+        if (!base) {
+            $("#workerCfgDetails").open = true;
+            $("#workerUrlInput").focus();
+            toast("请粘贴一次 Worker 地址（Wrangler 部署后打印的网址）");
+            return;
+        }
+        if (pending) {
+            await exchangeOAuthSession(pending);
+            return;
+        }
+        location.href = base + "/auth/login";
     }
 
     function showLogin(noticeText) {
@@ -893,6 +998,17 @@
 
     /* ---------- 事件绑定与启动 ---------- */
     function bindEvents() {
+        $("#githubLoginBtn").addEventListener("click", onGitHubLoginClick);
+        $("#saveWorkerUrlBtn").addEventListener("click", () => {
+            const norm = normalizeWorkerUrl($("#workerUrlInput").value);
+            if (!norm) { toast("请输入以 https:// 开头的 Worker 地址"); return; }
+            localStorage.setItem(CFG.workerUrlKey, norm);
+            updateWorkerUi();
+            location.href = norm + "/auth/login";
+        });
+        $("#workerUrlInput").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") $("#saveWorkerUrlBtn").click();
+        });
         $("#loginBtn").addEventListener("click", () => {
             const token = $("#tokenInput").value.trim();
             if (!token) { toast("请先粘贴 token"); $("#tokenInput").focus(); return; }
@@ -904,6 +1020,7 @@
         $("#logoutBtn").addEventListener("click", () => {
             if (state.ed && state.ed.dirty) writeDraft(false);
             clearTokens();
+            sessionStorage.removeItem(CFG.oauthSessionKey);
             state.token = null;
             state.user = null;
             showLogin("已退出登录。本机未发布的文字草稿仍保留在浏览器里。");
@@ -966,12 +1083,41 @@
         });
     }
 
-    function init() {
+    async function init() {
         bindEvents();
+        let hashParams = null;
+        if (location.hash && location.hash.length > 1) {
+            const p = new URLSearchParams(location.hash.slice(1));
+            const session = p.get("session");
+            const authError = p.get("auth_error") || p.get("denied");
+            if (session || authError || /^(session|auth_error|denied)=/.test(location.hash.slice(1))) {
+                if (typeof history !== "undefined" && history.replaceState) {
+                    history.replaceState(null, "", location.pathname + location.search);
+                }
+                hashParams = { session, authError };
+            }
+        }
+
+        await loadAuthConfig();
+
+        if (hashParams && hashParams.session) {
+            sessionStorage.setItem(CFG.oauthSessionKey, hashParams.session);
+            await exchangeOAuthSession(hashParams.session);
+            return;
+        }
+        const pendingSession = sessionStorage.getItem(CFG.oauthSessionKey);
+        if (pendingSession && !(localStorage.getItem(CFG.tokenKey) || localStorage.getItem(CFG.legacyTokenKey))) {
+            await exchangeOAuthSession(pendingSession);
+            return;
+        }
+
         const saved = localStorage.getItem(CFG.tokenKey) || localStorage.getItem(CFG.legacyTokenKey);
         if (saved) {
             $("#loginHint").textContent = "正在自动验证本机保存的 token…";
-            tryLoginWithToken(saved, { silent: true, persist: true });
+            await tryLoginWithToken(saved, { silent: true, persist: true });
+        }
+        if (hashParams && hashParams.authError) {
+            showLogin(hashParams.authError);
         }
     }
 
