@@ -1069,6 +1069,7 @@
     }
 
     function saveVisualSelection() {
+        syncBlockStyleSelect();
         const sel = window.getSelection();
         if (!sel || !sel.rangeCount) return;
         const range = sel.getRangeAt(0);
@@ -1422,6 +1423,149 @@
             if (!painter.sticky) stopFormatPainter();
         } finally {
             painter.applying = false;
+        }
+    }
+
+    /* ---------- 笔记模式行首退格式、Markdown 空格快捷规则与块类型同步 ---------- */
+    function getCollapsedSelectionRange() {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || !sel.isCollapsed) return null;
+        const r = sel.getRangeAt(0);
+        return $("#visualEditor").contains(r.startContainer) ? r : null;
+    }
+
+    function closestWithin(node, tags) {
+        const ve = $("#visualEditor");
+        const upper = new Set(tags);
+        let el = node && (node.nodeType === 3 ? node.parentElement : node);
+        while (el && el !== ve) {
+            if (upper.has(el.tagName)) return el;
+            el = el.parentElement;
+        }
+        return null;
+    }
+
+    function isCaretAtStartOf(blockEl, r) {
+        if (!blockEl || !r || !blockEl.contains(r.startContainer)) return false;
+        const pre = document.createRange();
+        pre.setStart(blockEl, 0);
+        pre.setEnd(r.startContainer, r.startOffset);
+        return pre.toString().replace(/\u200b/g, "").length === 0;
+    }
+
+    function setCaretAt(container, offset) {
+        const r = document.createRange();
+        try {
+            r.setStart(container, offset);
+        } catch (_) {
+            r.selectNodeContents(container);
+        }
+        r.collapse(true);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        lastVisualRange = r.cloneRange();
+    }
+
+    function unwrapElementToTag(el, tagName, caretNode, caretOffset) {
+        const target = document.createElement(tagName);
+        while (el.firstChild) target.appendChild(el.firstChild);
+        if (!target.childNodes.length || (target.childNodes.length === 1 && target.firstChild.nodeName === "BR")) {
+            target.innerHTML = "<br>";
+        }
+        el.replaceWith(target);
+        if (caretNode === el) {
+            setCaretAt(target, Math.min(caretOffset, target.childNodes.length));
+        } else if (caretNode && target.contains(caretNode)) {
+            setCaretAt(caretNode, caretNode.nodeType === 3 ? Math.min(caretOffset, caretNode.nodeValue.length) : Math.min(caretOffset, caretNode.childNodes.length));
+        } else {
+            setCaretAt(target, 0);
+        }
+        return target;
+    }
+
+    function ve_contains(n) { return $("#visualEditor").contains(n); }
+
+    function handleSmartBackspace() {
+        if (sourceMode) return false;
+        const r = getCollapsedSelectionRange();
+        if (!r) return false;
+
+        const heading = closestWithin(r.startContainer, ["H1", "H2", "H3", "H4", "H5", "H6"]);
+        if (heading && isCaretAtStartOf(heading, r)) {
+            unwrapElementToTag(heading, "p", r.startContainer, r.startOffset);
+            afterVisualMutation();
+            return true;
+        }
+
+        const bq = closestWithin(r.startContainer, ["BLOCKQUOTE"]);
+        if (bq && isCaretAtStartOf(bq, r)) {
+            const cn = r.startContainer, co = r.startOffset;
+            const frag = document.createDocumentFragment();
+            while (bq.firstChild) frag.appendChild(bq.firstChild);
+            const firstEl = frag.firstElementChild;
+            bq.replaceWith(frag);
+            if (cn && ve_contains(cn)) {
+                setCaretAt(cn, cn.nodeType === 3 ? Math.min(co, cn.nodeValue.length) : co);
+            } else if (firstEl) {
+                setCaretAt(firstEl, 0);
+            }
+            afterVisualMutation();
+            return true;
+        }
+        return false;
+    }
+
+    /* ---------- 图片选择与浮动气泡工具条 ---------- */
+    function handleMarkdownSpaceRule(e) {
+        if (sourceMode || e.isComposing || e.keyCode === 229) return false;
+        const r = getCollapsedSelectionRange();
+        if (!r) return false;
+        const blk = closestWithin(r.startContainer, ["P", "DIV"]);
+        if (!blk || blk.parentElement !== $("#visualEditor")) return false;
+
+        const pre = document.createRange();
+        pre.setStart(blk, 0);
+        pre.setEnd(r.startContainer, r.startOffset);
+        const marker = pre.toString();
+        const restAfterCaret = (blk.textContent || "").slice(marker.length);
+
+        let tag = null;
+        if (/^#{1,3}$/.test(marker)) tag = "h" + marker.length;
+        else if (marker === ">") tag = "blockquote";
+
+        if (!tag) return false;
+
+        if (tag === "blockquote") {
+            const bq = document.createElement("blockquote");
+            const p = document.createElement("p");
+            p.textContent = restAfterCaret;
+            if (!restAfterCaret) p.innerHTML = "<br>";
+            bq.appendChild(p);
+            blk.replaceWith(bq);
+            setCaretAt(p, 0);
+        } else {
+            const h = document.createElement(tag);
+            h.textContent = restAfterCaret;
+            if (!restAfterCaret) h.innerHTML = "<br>";
+            blk.replaceWith(h);
+            setCaretAt(h, 0);
+        }
+        afterVisualMutation();
+        return true;
+    }
+
+    function syncBlockStyleSelect() {
+        const sel = window.getSelection();
+        if (!sel || !sel.anchorNode) return;
+        const ve = $("#visualEditor");
+        if (!ve || !ve.contains(sel.anchorNode)) return;
+        const selBlock = $("#blockStyleSel");
+        if (!selBlock) return;
+        if (closestWithin(sel.anchorNode, ["BLOCKQUOTE"])) selBlock.value = "blockquote";
+        else {
+            const h = closestWithin(sel.anchorNode, ["H1", "H2", "H3"]);
+            selBlock.value = h ? h.tagName.toLowerCase() : "p";
         }
     }
 
@@ -2041,7 +2185,7 @@
         $("#blockStyleSel").addEventListener("change", (e) => {
             const tag = e.target.value;
             execVisual("formatBlock", tag);
-            e.target.value = "p";
+            syncBlockStyleSelect();
         });
         $$("#richToolbar [data-text-align]").forEach((btn) => {
             btn.addEventListener("click", () => {
@@ -2134,6 +2278,12 @@
         });
         ve.addEventListener("keydown", (e) => {
             if (e.key === "Escape") { hideImgBubble(); return; }
+            if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (handleSmartBackspace()) { e.preventDefault(); return; }
+            }
+            if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (handleMarkdownSpaceRule(e)) { e.preventDefault(); return; }
+            }
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); execVisual("bold"); }
             else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") { e.preventDefault(); execVisual("italic"); }
             else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); syncVisualToSource(false); writeDraft(true); }
