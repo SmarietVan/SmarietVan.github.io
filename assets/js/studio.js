@@ -782,10 +782,12 @@
         if (tag === "IMG") return serializeImgBlock(n, "left", null);
         if (tag === "STRONG" || tag === "B") {
             const inner = inlineMdOf(n.childNodes, htmlMode);
+            if (n.parentElement && (n.parentElement.tagName === "STRONG" || n.parentElement.tagName === "B")) return inner;
             return inner.trim() ? (htmlMode ? `<strong>${inner}</strong>` : `**${inner}**`) : inner;
         }
         if (tag === "EM" || tag === "I") {
             const inner = inlineMdOf(n.childNodes, htmlMode);
+            if (n.parentElement && (n.parentElement.tagName === "EM" || n.parentElement.tagName === "I")) return inner;
             return inner.trim() ? (htmlMode ? `<em>${inner}</em>` : `*${inner}*`) : inner;
         }
         if (tag === "DEL" || tag === "S" || tag === "STRIKE") {
@@ -917,7 +919,7 @@
         if (tag === "TABLE") { const t = serializeTable(el); return t ? [t] : []; }
         if (tag === "UL" || tag === "OL") { const l = serializeList(el, depth); return l.length ? [l.join("\n")] : []; }
         if (tag === "BLOCKQUOTE") {
-            const inner = serializeBlockContainer(el.childNodes, depth, "").map((s) => s.join("\n")).join("\n\n");
+            const inner = serializeBlockContainer(el.childNodes, depth, "").join("\n\n");
             if (!inner) return [];
             return [inner.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")];
         }
@@ -968,9 +970,18 @@
         return blocks.join("\n\n");
     }
 
+    function safeSerializeVisual() {
+        try {
+            return serializeVisual();
+        } catch (err) {
+            console.error("序列化兜底：", err);
+            return ($("#visualEditor").innerText || "").trim();
+        }
+    }
+
     function syncVisualToSource(triggerInput) {
         if (sourceMode || syncingVisual) return;
-        $("#fContent").value = serializeVisual();
+        $("#fContent").value = safeSerializeVisual();
         if (triggerInput) onFieldInput();
     }
 
@@ -1043,18 +1054,18 @@
     }
 
     function setSourceMode(on) {
+        if (typeof painter !== "undefined" && painter.active) stopFormatPainter();
         if (on === sourceMode) return;
         if (on) {
-            syncVisualToSource(false);
+            try { syncVisualToSource(false); } catch (_) {}
             sourceMode = true;
             previewOn = false;
-            updateEditorLayout();
         } else {
-            renderVisualFromMarkdown($("#fContent").value);
+            try { renderVisualFromMarkdown($("#fContent").value); } catch (err) { console.error(err); }
             sourceMode = false;
             previewOn = false;
-            updateEditorLayout();
         }
+        updateEditorLayout();
     }
 
     function saveVisualSelection() {
@@ -1172,6 +1183,246 @@
             input.focus();
             input.select();
         });
+    }
+
+    /* ---------- 富文本 / Markdown 粘贴处理 ---------- */
+    function looksLikeMarkdown(text) {
+        const t = String(text || "");
+        if (/^ {0,3}#{1,6}\s+/m.test(t)) return true;
+        if (/^ {0,3}>\s+/m.test(t)) return true;
+        if (/^ {0,3}(?:[-*+]|\d+\.)\s+/m.test(t)) return true;
+        if (/```/.test(t)) return true;
+        if (/!\[[^\]]*\]\([^)]+\)/.test(t) || /\[[^\]]+\]\([^)]+\)/.test(t)) return true;
+        if (/(\*\*|__)[^\n]+?\1/.test(t) || /~~[^\n]+~~/.test(t)) return true;
+        if (/^\|.*\|/m.test(t)) return true;
+        return false;
+    }
+
+    function insertPlainTextBlocks(text) {
+        const paras = String(text || "").split(/\n\s*\n/).map((chunk) =>
+            chunk.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+        if (!paras.length) return;
+        const html = paras.map((p) => `<p>${escapeHtmlText(p)}</p>`).join("");
+        restoreVisualSelection();
+        document.execCommand("insertHTML", false, html);
+    }
+
+    function sanitizePastedHtml(rawHtml) {
+        let src = String(rawHtml || "");
+        const mStart = src.indexOf("<!--StartFragment-->");
+        const mEnd = src.indexOf("<!--EndFragment-->");
+        if (mStart >= 0 && mEnd > mStart) src = src.slice(mStart + 20, mEnd);
+
+        const tpl = document.createElement("template");
+        tpl.innerHTML = src;
+
+        tpl.content.querySelectorAll("script,style,iframe,object,embed,link,meta,noscript,form,button,input,select,textarea,.code-block-header,.mermaid-block-header,.markdown-code-preview").forEach((el) => el.remove());
+
+        const ALLOWED = new Set([
+            "P", "DIV", "BR", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI",
+            "BLOCKQUOTE", "PRE", "CODE", "STRONG", "B", "EM", "I", "DEL", "S", "STRIKE",
+            "MARK", "U", "A", "IMG", "FIGURE", "FIGCAPTION", "TABLE", "THEAD", "TBODY",
+            "TFOOT", "TR", "TH", "TD", "HR", "SPAN",
+        ]);
+
+        // 解包非标准标签（Vue/组件自定义标签等），保留内部语义元素
+        for (let pass = 0; pass < 5; pass++) {
+            const els = Array.from(tpl.content.querySelectorAll("*")).filter((el) => !ALLOWED.has(el.tagName));
+            if (!els.length) break;
+            els.forEach((el) => {
+                const parent = el.parentNode;
+                if (!parent) return;
+                while (el.firstChild) parent.insertBefore(el.firstChild, el);
+                parent.removeChild(el);
+            });
+        }
+
+        tpl.content.querySelectorAll("*").forEach((el) => {
+            const tag = el.tagName;
+            const keepAttrs = [];
+            if (tag === "A") {
+                const href = el.getAttribute("href") || "";
+                if (href && !/^\s*javascript:/i.test(href)) keepAttrs.push(["href", href]);
+            } else if (tag === "IMG") {
+                const srcAttr = el.getAttribute("src") || "";
+                if (!srcAttr || /^blob:/i.test(srcAttr) || /^\s*javascript:/i.test(srcAttr)) {
+                    el.remove();
+                    return;
+                }
+                keepAttrs.push(["src", srcAttr]);
+                const alt = el.getAttribute("alt");
+                if (alt !== null) keepAttrs.push(["alt", alt]);
+            }
+            const style = el.getAttribute("style") || "";
+            let keepStyle = "";
+            if (["P", "DIV", "BLOCKQUOTE", "TH", "TD"].includes(tag)) {
+                const ta = (/text-align\s*:\s*(left|center|right|justify)/i.exec(style) || [])[1];
+                if (ta) keepStyle = `text-align:${ta}`;
+            } else if (tag === "IMG") {
+                const w = (/width\s*:\s*([\d.]+)%/.exec(style) || [])[1];
+                if (w) keepStyle = `width:${Math.min(100, Math.max(10, Math.round(Number(w))))}%`;
+            } else if (tag === "SPAN") {
+                const fw = (/font-weight\s*:\s*([^;]+)/i.exec(style) || [])[1];
+                const fs = (/font-style\s*:\s*(italic)/i.exec(style) || [])[1];
+                const isBold = !!(fw && (fw.includes("bold") || Number(fw) >= 600));
+                const isItalic = !!fs;
+                if (isBold || isItalic) {
+                    let wrap;
+                    if (isBold && isItalic) {
+                        wrap = document.createElement("strong");
+                        const inner = document.createElement("em");
+                        wrap.appendChild(inner);
+                    } else {
+                        wrap = document.createElement(isBold ? "strong" : "em");
+                    }
+                    const targetNode = wrap.firstChild || wrap;
+                    Array.from(el.attributes).forEach((at) => el.removeAttribute(at.name));
+                    while (el.firstChild) targetNode.appendChild(el.firstChild);
+                    el.replaceWith(wrap);
+                    return;
+                }
+            }
+            if (keepStyle) keepAttrs.push(["style", keepStyle]);
+
+            Array.from(el.attributes).forEach((at) => el.removeAttribute(at.name));
+            keepAttrs.forEach(([k, v]) => el.setAttribute(k, v));
+            if (tag === "IMG") {
+                if (!el.style.display) el.style.display = "inline-block";
+            }
+        });
+
+        return tpl.innerHTML;
+    }
+
+    /* ---------- 格式刷 ---------- */
+    let painter = { active: false, sticky: false, fmt: null, applying: false };
+
+    function closestTagWithin(node, tagNames) {
+        const ve = $("#visualEditor");
+        let el = node && (node.nodeType === 3 ? node.parentElement : node);
+        const upper = new Set(tagNames.map((t) => t.toUpperCase()));
+        while (el && el !== ve) {
+            if (upper.has(el.tagName)) return el;
+            el = el.parentElement;
+        }
+        return null;
+    }
+
+    function captureInlineFormat() {
+        const sel = window.getSelection();
+        let node = sel && sel.anchorNode;
+        let range = null;
+        if (sel && sel.rangeCount && !sel.isCollapsed) {
+            range = sel.getRangeAt(0);
+            node = range.startContainer;
+        }
+        if (node && node.nodeType === 1) {
+            try {
+                const walker = document.createTreeWalker(node, 4, {
+                    acceptNode: (t) => (!range || range.intersectsNode(t)) && t.nodeValue && t.nodeValue.trim() ? 1 : 2,
+                });
+                const firstText = walker.nextNode();
+                if (firstText) node = firstText;
+            } catch (_) {}
+        }
+        if (!node || !$("#visualEditor").contains(node)) return null;
+        const bold = !!closestTagWithin(node, ["STRONG", "B"]) || /font-weight\s*:\s*(bold|[6-9]00)/i.test((closestTagWithin(node, ["SPAN"]) || {}).getAttribute?.("style") || "");
+        const italic = !!closestTagWithin(node, ["EM", "I"]) || /font-style\s*:\s*italic/i.test((closestTagWithin(node, ["SPAN"]) || {}).getAttribute?.("style") || "");
+        const strike = !!closestTagWithin(node, ["DEL", "S", "STRIKE"]) || /line-through/i.test((closestTagWithin(node, ["SPAN"]) || {}).getAttribute?.("style") || "");
+        const mark = !!closestTagWithin(node, ["MARK"]);
+        const codeNode = closestTagWithin(node, ["CODE"]);
+        const code = !!codeNode && !(codeNode.parentElement && codeNode.parentElement.tagName === "PRE");
+        return { bold, italic, strike, mark, code };
+    }
+
+    function unwrapInlineWrappersInFragment(frag) {
+        for (let pass = 0; pass < 8; pass++) {
+            const list = Array.from(frag.querySelectorAll("strong,b,em,i,del,s,strike,mark,code"));
+            if (!list.length) break;
+            list.forEach((el) => {
+                if (el.tagName === "CODE" && el.closest("pre")) return;
+                const parent = el.parentNode;
+                if (!parent) return;
+                while (el.firstChild) parent.insertBefore(el.firstChild, el);
+                parent.removeChild(el);
+            });
+        }
+    }
+
+    function applyFormatToCurrentSelection(fmt) {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+        const range = sel.getRangeAt(0);
+        const ve = $("#visualEditor");
+        if (!ve.contains(range.commonAncestorContainer)) return false;
+
+        const frag = range.extractContents();
+        unwrapInlineWrappersInFragment(frag);
+
+        let content = frag;
+        const tags = [];
+        if (fmt.bold) tags.push("strong");
+        if (fmt.italic) tags.push("em");
+        if (fmt.strike) tags.push("del");
+        if (fmt.mark) tags.push("mark");
+        if (fmt.code) tags.push("code");
+
+        for (let i = tags.length - 1; i >= 0; i--) {
+            const wrap = document.createElement(tags[i]);
+            wrap.appendChild(content);
+            content = wrap;
+        }
+
+        range.insertNode(content);
+        const newRange = document.createRange();
+        newRange.selectNodeContents(content);
+        sel.removeAllRanges();
+        sel.addRange(newRange);
+        afterVisualMutation();
+        return true;
+    }
+
+    function updatePainterUi() {
+        const btn = $("#formatPainterBtn");
+        if (btn) {
+            btn.classList.toggle("fp-active", painter.active);
+            btn.textContent = painter.active ? (painter.sticky ? "格式刷中…" : "刷一处…") : "格式刷";
+        }
+        const ve = $("#visualEditor");
+        if (ve) ve.style.cursor = painter.active ? "copy" : "";
+    }
+
+    function startFormatPainter(sticky) {
+        const fmt = captureInlineFormat();
+        if (!fmt) {
+            toast("请先把光标放在带格式的文字上（或直接选中一段文字）再点格式刷");
+            return;
+        }
+        painter = { active: true, sticky: !!sticky, fmt, applying: false };
+        updatePainterUi();
+        toast(sticky ? "连续格式刷已开启：依次拖选文字套用，按 Esc 结束" : "已复制格式：拖选要刷的文字即可套用");
+    }
+
+    function stopFormatPainter() {
+        painter.active = false;
+        painter.sticky = false;
+        updatePainterUi();
+    }
+
+    function tryApplyPainterOnSelection() {
+        if (!painter.active || painter.applying || sourceMode) return;
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+        const r = sel.getRangeAt(0);
+        if (!$("#visualEditor").contains(r.commonAncestorContainer)) return;
+
+        painter.applying = true;
+        try {
+            applyFormatToCurrentSelection(painter.fmt);
+            if (!painter.sticky) stopFormatPainter();
+        } finally {
+            painter.applying = false;
+        }
     }
 
     /* ---------- 图片选择与浮动气泡工具条 ---------- */
@@ -1799,6 +2050,26 @@
                 execVisual(map[a]);
             });
         });
+        $("#formatPainterBtn").addEventListener("click", (e) => {
+            e.preventDefault();
+            if (painter.active && (painter.sticky || e.detail <= 1)) {
+                stopFormatPainter();
+                return;
+            }
+            startFormatPainter(e.detail >= 2);
+        });
+        $("#formatPainterBtn").addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            if (painter.fmt) { painter.active = true; painter.sticky = true; updatePainterUi(); }
+            else startFormatPainter(true);
+        });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && painter.active) { e.stopPropagation(); stopFormatPainter(); }
+        }, true);
+        ve.addEventListener("mouseup", () => { setTimeout(tryApplyPainterOnSelection, 10); });
+        ve.addEventListener("keyup", (e) => {
+            if (painter.active && !painter.applying) setTimeout(tryApplyPainterOnSelection, 10);
+        });
         $("#vCodeBlockBtn").addEventListener("click", insertVisualCodeBlock);
         $("#vLinkBtn").addEventListener("click", async () => {
             saveVisualSelection();
@@ -1827,16 +2098,37 @@
             else if (!e.target.closest("#imgBubble")) hideImgBubble();
         });
         ve.addEventListener("paste", (e) => {
-            const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+            const cd = e.clipboardData;
+            if (!cd) return;
+            const files = [...(cd.files || [])].filter((f) => f.type.startsWith("image/"));
             if (files.length) {
                 e.preventDefault();
                 addImages(files);
                 return;
             }
-            const txt = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-            if (txt) {
+
+            const htmlData = cd.getData("text/html");
+            const plain = cd.getData("text/plain");
+
+            if (htmlData && htmlData.trim()) {
+                const cleanHtml = sanitizePastedHtml(htmlData);
+                if (cleanHtml && cleanHtml.replace(/<[^>]+>/g, "").trim()) {
+                    e.preventDefault();
+                    restoreVisualSelection();
+                    document.execCommand("insertHTML", false, cleanHtml);
+                    afterVisualMutation();
+                    return;
+                }
+            }
+
+            if (plain && plain.trim()) {
                 e.preventDefault();
-                document.execCommand("insertText", false, txt);
+                if (looksLikeMarkdown(plain)) {
+                    const mdHtml = marked.parse(plain, { breaks: true, gfm: true });
+                    insertHtmlAtVisual(mdHtml);
+                } else {
+                    insertPlainTextBlocks(plain);
+                }
                 afterVisualMutation();
             }
         });

@@ -545,3 +545,4 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 }
 .st-modal-ops button:hover { color: var(--accent); }
 .st-modal-ops .st-modal-primary { background: var(--accent); color: var(--accent-contrast); border-radius: 5px; font-weight: 600; }
+.st-fmt-btn.fp-active { color: var(--accent) !important; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
