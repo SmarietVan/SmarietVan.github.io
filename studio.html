@@ -8,7 +8,7 @@
     <title>写作后台 - Terminus</title>
     <script>try{var s=localStorage.getItem("qqzone-skin");if(s)document.documentElement.dataset.theme=s;}catch(e){}</script>
     <link rel="stylesheet" href="assets/css/qqzone.css?v=40">
-    <link rel="stylesheet" href="assets/css/studio.css?v=8">
+    <link rel="stylesheet" href="assets/css/studio.css?v=9">
     <link rel="stylesheet" href="assets/css/md-preview.css?v=1">
 </head>
 <body>
@@ -154,7 +154,7 @@
         </div>
 
         <div class="st-editor-split" id="editorSplit">
-            <div id="visualEditor" class="md-body st-visual-editor" contenteditable="true" spellcheck="false" data-placeholder="像写笔记一样直接输入文字，Ctrl+V 粘贴截图；点击图片可以调居中和大小…"></div>
+            <div id="visualEditor" class="md-body st-visual-editor" contenteditable="true" spellcheck="false" data-placeholder="像写笔记一样直接输入文字；输入 / 唤出标题、代码块、待办等块菜单，Ctrl+V 粘贴图片…"></div>
             <textarea id="fContent" class="st-md-input hidden" spellcheck="false" placeholder="用 Markdown 写作…"></textarea>
             <div id="previewPane" class="st-preview md-body hidden"></div>
         </div>
@@ -195,11 +195,12 @@
     <button type="button" id="imgRemoveBtn" class="st-b-danger">删除</button>
 </div>
 
+<div id="slashMenu" class="st-slash-menu hidden" role="listbox" aria-label="插入内容块"></div>
 <div id="toastBox" class="st-toast-box" aria-live="polite"></div>
 
 <script src="assets/js/marked.min.js"></script>
 <script src="assets/js/md-preview.js?v=1"></script>
 <script src="assets/js/page-templates.js?v=1"></script>
-<script src="assets/js/studio.js?v=11"></script>
+<script src="assets/js/studio.js?v=12"></script>
 </body>
 </html>

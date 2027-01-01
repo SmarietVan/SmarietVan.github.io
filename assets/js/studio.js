@@ -882,12 +882,14 @@
         Array.from(listEl.children).filter((c) => c.tagName === "LI").forEach((li, idx) => {
             const nested = [];
             const inlineNodes = [];
+            let cb = null;
             Array.from(li.childNodes).forEach((n) => {
                 if (n.nodeType === 1 && (n.tagName === "UL" || n.tagName === "OL")) nested.push(...serializeList(n, depth + 1));
+                else if (n.nodeType === 1 && n.tagName === "INPUT" && n.type === "checkbox") cb = n;
                 else inlineNodes.push(n);
             });
-            const text = inlineMdOf(inlineNodes, false).replace(/<br\s*\/?>/gi, " ").replace(/\s{2,}/g, " ").trim();
-            const marker = ordered ? `${idx + 1}. ` : "- ";
+            const text = inlineMdOf(inlineNodes, false).replace(/<br\s*\/?>/gi, " ").replace(/\s{2,}/g, " ").replace(/^\s+/, "").trim();
+            const marker = cb ? `- [${cb.checked || cb.hasAttribute("checked") ? "x" : " "}] ` : ordered ? `${idx + 1}. ` : "- ";
             lines.push(`${indent}${marker}${text}`.trimEnd());
             if (nested.length) lines.push(...nested);
         });
@@ -1032,6 +1034,7 @@
                 img.style.display = "inline-block";
             });
             if (!ve.innerHTML.trim()) ve.innerHTML = "<p><br></p>";
+            enableTaskCheckboxes(ve);
         } finally {
             syncingVisual = false;
         }
@@ -1050,7 +1053,7 @@
         $("#editorSplit").classList.toggle("preview-on", showPv);
         $("#modeVisualBtn").classList.toggle("active", !sourceMode);
         $("#modeSourceBtn").classList.toggle("active", sourceMode);
-        if (sourceMode) hideImgBubble();
+        if (sourceMode) { hideImgBubble(); closeSlashMenu(); }
     }
 
     function setSourceMode(on) {
@@ -1094,7 +1097,15 @@
         lastVisualRange = r.cloneRange();
     }
 
+    function enableTaskCheckboxes(rootEl) {
+        if (!rootEl) return;
+        rootEl.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+            input.disabled = false;
+        });
+    }
+
     function afterVisualMutation() {
+        enableTaskCheckboxes($("#visualEditor"));
         syncVisualToSource(false);
         onFieldInput();
         if (previewOn) schedulePreview();
@@ -1485,6 +1496,7 @@
     }
 
     function ve_contains(n) { return $("#visualEditor").contains(n); }
+    function targetContains(rootEl, n) { return rootEl === n || rootEl.contains(n); }
 
     function handleSmartBackspace() {
         if (sourceMode) return false;
@@ -1494,6 +1506,19 @@
         const heading = closestWithin(r.startContainer, ["H1", "H2", "H3", "H4", "H5", "H6"]);
         if (heading && isCaretAtStartOf(heading, r)) {
             unwrapElementToTag(heading, "p", r.startContainer, r.startOffset);
+            afterVisualMutation();
+            return true;
+        }
+
+        const pre = closestWithin(r.startContainer, ["PRE"]);
+        if (pre && isCaretAtStartOf(pre, r)) {
+            const cn = r.startContainer, co = r.startOffset;
+            const p = document.createElement("p");
+            const txt = (pre.textContent || "").replace(/\n$/, "");
+            p.innerHTML = txt ? escapeHtmlText(txt).replace(/\n/g, "<br>") : "<br>";
+            pre.replaceWith(p);
+            if (cn && targetContains(p, cn) && cn.nodeType === 3) setCaretAt(cn, Math.min(co, cn.nodeValue.length));
+            else setCaretAt(p, 0);
             afterVisualMutation();
             return true;
         }
@@ -1516,7 +1541,6 @@
         return false;
     }
 
-    /* ---------- 图片选择与浮动气泡工具条 ---------- */
     function handleMarkdownSpaceRule(e) {
         if (sourceMode || e.isComposing || e.keyCode === 229) return false;
         const r = getCollapsedSelectionRange();
@@ -1566,6 +1590,344 @@
         else {
             const h = closestWithin(sel.anchorNode, ["H1", "H2", "H3"]);
             selBlock.value = h ? h.tagName.toLowerCase() : "p";
+        }
+    }
+
+    /* ---------- 飞书风格「/」斜杠命令菜单 ---------- */
+    const SLASH_ITEMS = [
+        { id: "text", name: "正文文本", icon: "T", key: "text", keywords: ["text", "zw", "zhengwen", "正文", "文本", "p"], desc: "普通段落" },
+        { id: "h1", name: "一级标题", icon: "H1", key: "h1", keywords: ["h1", "1", "yiji", "yj", "标题1", "一级标题"], desc: "# 一级标题" },
+        { id: "h2", name: "二级标题", icon: "H2", key: "h2", keywords: ["h2", "2", "erji", "ej", "标题2", "二级标题"], desc: "## 二级标题" },
+        { id: "h3", name: "三级标题", icon: "H3", key: "h3", keywords: ["h3", "3", "sanji", "sj", "标题3", "三级标题"], desc: "### 三级标题" },
+        { id: "h4", name: "四级标题", icon: "H4", key: "h4", keywords: ["h4", "4", "siji", "标题4", "四级标题"], desc: "#### 四级标题" },
+        { id: "ul", name: "无序列表", icon: "•≡", key: "ul", keywords: ["ul", "list", "wx", "wuxu", "无序", "无序列表", "列表", "圆点"], desc: "圆点符号列表" },
+        { id: "ol", name: "有序列表", icon: "1.", key: "ol", keywords: ["ol", "yx", "youxu", "有序", "有序列表", "编号", "编号列表", "数字"], desc: "自动编号列表" },
+        { id: "todo", name: "待办任务", icon: "☑", key: "todo", keywords: ["todo", "task", "rw", "待办", "任务", "任务列表", "待办事项", "勾选"], desc: "可勾选的任务项" },
+        { id: "code", name: "代码块", icon: "</>", key: "code", keywords: ["code", "pre", "dm", "daima", "代码", "代码块"], desc: "带语言标识的代码块" },
+        { id: "quote", name: "引用块", icon: "“", key: "quote", keywords: ["quote", "bq", "yy", "yinyong", "引用", "引用块"], desc: "竖线引用段落" },
+        { id: "table", name: "表格", icon: "田", key: "table", keywords: ["table", "bg", "biaoge", "表格", "格子"], desc: "3 列 Markdown 表格" },
+        { id: "hr", name: "分割线", icon: "—", key: "hr", keywords: ["hr", "divider", "fgx", "分割", "分割线", "分隔线", "横线"], desc: "水平分隔线" },
+        { id: "image", name: "图片", icon: "图", key: "image", keywords: ["image", "img", "pic", "tp", "tupian", "图片", "插图"], desc: "从本地选择并上传" },
+    ];
+
+    const slashState = { active: false, tokenRange: null, topBlock: null, query: "", matches: [], activeIndex: 0 };
+
+    function closeSlashMenu() {
+        slashState.active = false;
+        slashState.tokenRange = null;
+        slashState.topBlock = null;
+        slashState.query = "";
+        slashState.matches = [];
+        slashState.activeIndex = 0;
+        const menu = $("#slashMenu");
+        if (menu) menu.classList.add("hidden");
+    }
+
+    function scoreSlashItem(item, q) {
+        if (!q) return 100 - SLASH_ITEMS.indexOf(item);
+        q = q.toLowerCase();
+        let best = -1;
+        item.keywords.forEach((raw) => {
+            const k = String(raw).toLowerCase();
+            let sc = -1;
+            if (k === q) sc = 1200;
+            else if (k.startsWith(q)) sc = 900 - (k.length - q.length) * 2;
+            else if (k.includes(q)) sc = 600 - k.indexOf(q) * 3;
+            if (sc > best) best = sc;
+        });
+        if (item.key === q) best += 80;
+        return best;
+    }
+
+    function getTopVisualBlock(node) {
+        const ve = $("#visualEditor");
+        let el = node && (node.nodeType === 3 ? node.parentElement : node);
+        while (el && el.parentElement !== ve) el = el.parentElement;
+        return el && el.parentElement === ve ? el : null;
+    }
+
+    function detectSlashToken() {
+        const r = getCollapsedSelectionRange();
+        if (!r || r.startContainer.nodeType !== 3) return null;
+        const topBlock = getTopVisualBlock(r.startContainer);
+        if (!topBlock || topBlock.tagName === "PRE") return null;
+        const nodeVal = r.startContainer.nodeValue || "";
+        const localBefore = nodeVal.slice(0, r.startOffset);
+        const m = localBefore.match(/\/([^\s/]{0,24})$/);
+        if (!m) return null;
+        const token = m[0];
+        const idx = r.startOffset - token.length;
+        if (idx > 0 && !/[\s\u00a0\u3001\u3002\uff0c\uff1a\uff1b\uff01\uff1f\uff08\uff09]/.test(localBefore[idx - 1])) return null;
+        if (idx === 0) {
+            const pre = document.createRange();
+            pre.setStart(topBlock, 0);
+            pre.setEnd(r.startContainer, 0);
+            const beforeText = pre.toString();
+            if (beforeText && !/[\s\u00a0\u3001\u3002\uff0c\uff1a\uff1b\uff01\uff1f\uff08\uff09]\s*$/.test(beforeText)) return null;
+        }
+        const tokenRange = document.createRange();
+        tokenRange.setStart(r.startContainer, idx);
+        tokenRange.setEnd(r.startContainer, r.startOffset);
+        return { topBlock, tokenRange, query: m[1] || "" };
+    }
+
+    function renderSlashMenu() {
+        const menu = $("#slashMenu");
+        if (!menu) return;
+        menu.innerHTML = "";
+        const head = document.createElement("div");
+        head.className = "st-slash-head";
+        head.innerHTML = `<span>${slashState.query ? `筛选：${escapeHtmlText(slashState.query)}` : "关键词（h1 / code / todo）"}</span><span>↑↓ 选择 · ↵ 插入</span>`;
+        menu.appendChild(head);
+
+        slashState.matches.forEach((item, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "st-slash-item" + (idx === slashState.activeIndex ? " active" : "");
+            btn.setAttribute("role", "option");
+            btn.setAttribute("aria-selected", idx === slashState.activeIndex ? "true" : "false");
+            btn.tabIndex = -1;
+            btn.innerHTML = `
+                <span class="st-slash-icon">${escapeHtmlText(item.icon)}</span>
+                <span class="st-slash-name">${escapeHtmlText(item.name)}<span class="st-slash-desc">${escapeHtmlText(item.desc)}</span></span>
+                <span class="st-slash-key">${escapeHtmlText(item.key)}</span>`;
+            btn.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
+            btn.addEventListener("mouseenter", () => {
+                if (slashState.activeIndex !== idx) {
+                    slashState.activeIndex = idx;
+                    updateSlashActiveClass();
+                }
+            });
+            btn.addEventListener("click", (e) => {
+                e.preventDefault();
+                applySlashCommand(item);
+            });
+            menu.appendChild(btn);
+        });
+    }
+
+    function updateSlashActiveClass() {
+        const menu = $("#slashMenu");
+        if (!menu) return;
+        const items = menu.querySelectorAll(".st-slash-item");
+        items.forEach((el, i) => {
+            el.classList.toggle("active", i === slashState.activeIndex);
+            el.setAttribute("aria-selected", i === slashState.activeIndex ? "true" : "false");
+        });
+        const activeEl = items[slashState.activeIndex];
+        if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+    }
+
+    function positionSlashMenu() {
+        const menu = $("#slashMenu");
+        if (!menu || slashState.active === false || !slashState.tokenRange) return;
+        let rect = null;
+        try {
+            const rects = slashState.tokenRange.getClientRects();
+            rect = rects && rects.length ? rects[rects.length - 1] : slashState.tokenRange.getBoundingClientRect();
+        } catch (_) {}
+        if (!rect || (!rect.width && !rect.height)) {
+            const topBlockRect = slashState.topBlock ? slashState.topBlock.getBoundingClientRect() : null;
+            rect = topBlockRect || { left: 200, right: 200, top: 200, bottom: 220 };
+        }
+        const mw = 300;
+        const mh = Math.min(menu.offsetHeight || 320, 360);
+        let left = rect.left;
+        let top = rect.bottom + 6;
+        if (top + mh > window.innerHeight - 12) top = Math.max(8, rect.top - mh - 6);
+        left = Math.max(12, Math.min(left, window.innerWidth - mw - 12));
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+        menu.style.width = `${mw}px`;
+    }
+
+    function updateSlashMenu() {
+        if (sourceMode || (document.activeElement && document.activeElement.closest && document.activeElement.closest("#slashMenu"))) return;
+        const token = detectSlashToken();
+        if (!token) { closeSlashMenu(); return; }
+        const matches = SLASH_ITEMS
+            .map((it) => ({ it, score: scoreSlashItem(it, token.query) }))
+            .filter((x) => x.score >= 0)
+            .sort((a, b) => b.score - a.score)
+            .map((x) => x.it);
+        if (!matches.length) { closeSlashMenu(); return; }
+
+        const prevId = slashState.active && slashState.matches[slashState.activeIndex] ? slashState.matches[slashState.activeIndex].id : null;
+        slashState.active = true;
+        slashState.tokenRange = token.tokenRange;
+        slashState.topBlock = token.topBlock;
+        slashState.query = token.query;
+        slashState.matches = matches;
+        const prevIdx = prevId ? matches.findIndex((it) => it.id === prevId) : -1;
+        slashState.activeIndex = prevIdx >= 0 ? prevIdx : 0;
+
+        const menu = $("#slashMenu");
+        if (menu) menu.classList.remove("hidden");
+        renderSlashMenu();
+        requestAnimationFrame(positionSlashMenu);
+    }
+
+    function placeCaretSmartEnd(el) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let lastText = null, n;
+        while ((n = walker.nextNode())) { if (n.nodeValue) lastText = n; }
+        if (lastText) setCaretAt(lastText, lastText.nodeValue.length);
+        else setCaretAt(el, 0);
+    }
+
+    function makeInlineBlockFrom(blk, tagName) {
+        const el = document.createElement(tagName);
+        let src = blk;
+        if (blk && blk.tagName === "BLOCKQUOTE") src = blk.querySelector("p") || blk;
+        if (src) {
+            while (src.firstChild) {
+                const ch = src.firstChild;
+                if (ch.nodeType === 1 && ch.tagName === "BR") { src.removeChild(ch); continue; }
+                el.appendChild(ch);
+            }
+        }
+        if (!el.textContent.trim() && !el.querySelector("img")) el.innerHTML = "<br>";
+        return el;
+    }
+
+    function ensureParagraphAfter(el) {
+        if (!el.nextElementSibling) {
+            const p = document.createElement("p");
+            p.innerHTML = "<br>";
+            el.after(p);
+            return p;
+        }
+        return el.nextElementSibling;
+    }
+
+    function executeSlashBlock(id, blk) {
+        const ve = $("#visualEditor");
+        const isSimpleBlock = blk && ["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE"].includes(blk.tagName);
+
+        if (id === "text" || id === "h1" || id === "h2" || id === "h3" || id === "h4") {
+            const tag = id === "text" ? "p" : id;
+            if (isSimpleBlock && blk.tagName !== "BLOCKQUOTE") {
+                const el = makeInlineBlockFrom(blk, tag);
+                blk.replaceWith(el);
+                placeCaretSmartEnd(el);
+            } else {
+                const el = document.createElement(tag);
+                el.innerHTML = "<br>";
+                if (blk && blk.isConnected) blk.after(el); else ve.appendChild(el);
+                setCaretAt(el, 0);
+            }
+            return false;
+        }
+
+        if (id === "quote") {
+            const bq = document.createElement("blockquote");
+            bq.appendChild(makeInlineBlockFrom(blk, "p"));
+            if (isSimpleBlock) blk.replaceWith(bq);
+            else if (blk && blk.isConnected) blk.after(bq);
+            else ve.appendChild(bq);
+            placeCaretSmartEnd(bq.querySelector("p"));
+            return false;
+        }
+
+        if (id === "ul" || id === "ol" || id === "todo") {
+            const list = document.createElement(id === "ol" ? "ol" : "ul");
+            const li = document.createElement("li");
+            if (id === "todo") {
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                li.appendChild(cb);
+                const space = document.createTextNode(" ");
+                li.appendChild(space);
+                list.appendChild(li);
+                if (isSimpleBlock && blk.tagName !== "BLOCKQUOTE") blk.replaceWith(list);
+                else if (blk && blk.isConnected) blk.after(list);
+                else ve.appendChild(list);
+                setCaretAt(space, 1);
+            } else {
+                li.innerHTML = "<br>";
+                list.appendChild(li);
+                if (blk && blk.tagName === "P" || (blk && blk.tagName === "DIV")) blk.replaceWith(list);
+                else if (blk && blk.isConnected) blk.after(list);
+                else ve.appendChild(list);
+                setCaretAt(li, 0);
+            }
+            return false;
+        }
+
+        if (id === "code") {
+            const pre = document.createElement("pre");
+            const code = document.createElement("code");
+            code.innerHTML = "<br>";
+            pre.appendChild(code);
+            if (blk && (blk.tagName === "P" || blk.tagName === "DIV")) blk.replaceWith(pre);
+            else if (blk && blk.isConnected) blk.after(pre);
+            else ve.appendChild(pre);
+            ensureParagraphAfter(pre);
+            setCaretAt(code, 0);
+            return false;
+        }
+
+        if (id === "table") {
+            const table = document.createElement("table");
+            table.innerHTML = "<thead><tr><th><br></th><th><br></th><th><br></th></tr></thead><tbody><tr><td><br></td><td><br></td><td><br></td></tr><tr><td><br></td><td><br></td><td><br></td></tr></tbody>";
+            if (blk && (blk.tagName === "P" || blk.tagName === "DIV")) blk.replaceWith(table);
+            else if (blk && blk.isConnected) blk.after(table);
+            else ve.appendChild(table);
+            ensureParagraphAfter(table);
+            setCaretAt(table.querySelector("th"), 0);
+            return false;
+        }
+
+        if (id === "hr") {
+            const hr = document.createElement("hr");
+            const p = document.createElement("p");
+            p.innerHTML = "<br>";
+            if (blk && (blk.tagName === "P" || blk.tagName === "DIV")) {
+                blk.replaceWith(hr);
+                hr.after(p);
+            } else if (blk && blk.isConnected) {
+                blk.after(hr);
+                hr.after(p);
+            } else {
+                ve.appendChild(hr);
+                ve.appendChild(p);
+            }
+            setCaretAt(p, 0);
+            return false;
+        }
+
+        if (id === "image") {
+            let anchor = null;
+            if (blk && (blk.tagName === "P" || blk.tagName === "DIV")) {
+                anchor = blk;
+                if (!anchor.textContent.trim() && !anchor.querySelector("img")) anchor.innerHTML = "<br>";
+            } else {
+                anchor = document.createElement("p");
+                anchor.innerHTML = "<br>";
+                if (blk && blk.isConnected) blk.after(anchor); else ve.appendChild(anchor);
+            }
+            setCaretAt(anchor, 0);
+            return true;
+        }
+        return false;
+    }
+
+    function applySlashCommand(item) {
+        const fresh = detectSlashToken();
+        const rangeToDel = fresh ? fresh.tokenRange : (slashState.tokenRange || null);
+        const blk = fresh ? fresh.topBlock : slashState.topBlock;
+        closeSlashMenu();
+        if (!rangeToDel) { restoreVisualSelection(); return; }
+
+        rangeToDel.deleteContents();
+        if (blk && blk.isConnected && !blk.textContent.replace(/\u00a0/g, "").trim() && !blk.querySelector("img,table,pre")) {
+            blk.innerHTML = "<br>";
+        }
+        const openPicker = executeSlashBlock(item.id, blk);
+        afterVisualMutation();
+        if (openPicker) {
+            const picker = $("#imgPicker");
+            if (picker) picker.click();
         }
     }
 
@@ -2231,12 +2593,22 @@
             afterVisualMutation();
         });
 
-        ve.addEventListener("input", () => { if (!syncingVisual) afterVisualMutation(); });
+        ve.addEventListener("input", () => { if (!syncingVisual) afterVisualMutation(); updateSlashMenu(); });
+        ve.addEventListener("change", (e) => {
+            if (e.target && e.target.matches('input[type="checkbox"]')) afterVisualMutation();
+        });
         ve.addEventListener("mouseup", saveVisualSelection);
         ve.addEventListener("keyup", saveVisualSelection);
         document.addEventListener("selectionchange", () => {
             if (!sourceMode) saveVisualSelection();
+            if (slashState.active) updateSlashMenu();
         });
+        document.addEventListener("mousedown", (e) => {
+            if (slashState.active && !e.target.closest("#slashMenu")) closeSlashMenu();
+        });
+        window.addEventListener("scroll", (e) => {
+            if (slashState.active && !(e.target && e.target.closest && e.target.closest("#slashMenu"))) closeSlashMenu();
+        }, true);
         ve.addEventListener("click", (e) => {
             if (e.target.tagName === "IMG") selectImage(e.target);
             else if (!e.target.closest("#imgBubble")) hideImgBubble();
@@ -2277,6 +2649,37 @@
             }
         });
         ve.addEventListener("keydown", (e) => {
+            if (slashState.active) {
+                if (e.isComposing || e.keyCode === 229) return;
+                if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    slashState.activeIndex = (slashState.activeIndex + 1) % slashState.matches.length;
+                    updateSlashActiveClass();
+                    return;
+                }
+                if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    slashState.activeIndex = (slashState.activeIndex - 1 + slashState.matches.length) % slashState.matches.length;
+                    updateSlashActiveClass();
+                    return;
+                }
+                if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                    e.preventDefault();
+                    const item = slashState.matches[slashState.activeIndex];
+                    if (item) applySlashCommand(item);
+                    return;
+                }
+                if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeSlashMenu();
+                    return;
+                }
+                if (e.key === " " || e.key === "Escape" || e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+                    closeSlashMenu();
+                    return;
+                }
+            }
             if (e.key === "Escape") { hideImgBubble(); return; }
             if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 if (handleSmartBackspace()) { e.preventDefault(); return; }
