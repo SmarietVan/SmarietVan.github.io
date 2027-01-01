@@ -1038,6 +1038,7 @@
         } finally {
             syncingVisual = false;
         }
+        resetVisualHistory();
     }
 
     function updateEditorLayout() {
@@ -1104,12 +1105,148 @@
         });
     }
 
+    /* ---------- 笔记模式撤销 / 重做历史栈（覆盖手动 DOM 格式变更） ---------- */
+    const visualHist = { undo: [], redo: [], last: null, lastCategory: "", lastTime: 0, forceBreak: false };
+    let historyApplying = false;
+    let currentNativeInputCat = "";
+
+    function getNodePath(rootEl, node) {
+        const path = [];
+        let cur = node;
+        while (cur && cur !== rootEl) {
+            const p = cur.parentNode;
+            if (!p) return null;
+            path.unshift(Array.prototype.indexOf.call(p.childNodes, cur));
+            cur = p;
+        }
+        return cur === rootEl ? path : null;
+    }
+
+    function resolveNodePath(rootEl, path) {
+        let cur = rootEl;
+        for (let i = 0; path && i < path.length; i++) {
+            if (!cur || !cur.childNodes || path[i] >= cur.childNodes.length) return null;
+            cur = cur.childNodes[path[i]];
+        }
+        return cur;
+    }
+
+    function snapshotEditorState() {
+        const ve = $("#visualEditor");
+        if (!ve) return null;
+        const st = { html: ve.innerHTML, sp: null, so: 0, ep: null, eo: 0 };
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+            const r = sel.getRangeAt(0);
+            if (ve.contains(r.commonAncestorContainer)) {
+                st.sp = getNodePath(ve, r.startContainer);
+                st.so = r.startOffset;
+                st.ep = getNodePath(ve, r.endContainer);
+                st.eo = r.endOffset;
+            }
+        }
+        return st;
+    }
+
+    function resetVisualHistory() {
+        visualHist.undo.length = 0;
+        visualHist.redo.length = 0;
+        visualHist.last = snapshotEditorState();
+        visualHist.lastCategory = "";
+        visualHist.lastTime = 0;
+        visualHist.forceBreak = false;
+    }
+
+    function recordHistoryAfterMutation(inputCat) {
+        if (historyApplying || sourceMode || syncingVisual) return;
+        const ve = $("#visualEditor");
+        if (!ve) return;
+        const cur = snapshotEditorState();
+        if (!cur) return;
+        if (!visualHist.last) { visualHist.last = cur; return; }
+
+        if (visualHist.last.html !== cur.html) {
+            const now = Date.now();
+            let merge = false;
+            if (inputCat === "text" || inputCat === "delete") {
+                merge = !visualHist.forceBreak && visualHist.lastCategory === inputCat && (now - visualHist.lastTime < 900);
+            }
+            if (!merge) {
+                visualHist.undo.push(visualHist.last);
+                if (visualHist.undo.length > 100) visualHist.undo.shift();
+            }
+            visualHist.redo.length = 0;
+            visualHist.lastCategory = inputCat === "text" || inputCat === "delete" ? inputCat : "";
+            visualHist.lastTime = now;
+            visualHist.forceBreak = false;
+        }
+        visualHist.last = cur;
+    }
+
+    function restoreEditorSnapshot(st) {
+        const ve = $("#visualEditor");
+        if (!ve || !st) return;
+        historyApplying = true;
+        try {
+            ve.innerHTML = st.html;
+            enableTaskCheckboxes(ve);
+            const sNode = st.sp ? resolveNodePath(ve, st.sp) : null;
+            const eNode = st.ep ? resolveNodePath(ve, st.ep) : sNode;
+            ve.focus();
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            if (sNode) {
+                const r = document.createRange();
+                try {
+                    const maxS = sNode.nodeType === 3 ? sNode.nodeValue.length : sNode.childNodes.length;
+                    r.setStart(sNode, Math.min(st.so, maxS));
+                    if (eNode) {
+                        const maxE = eNode.nodeType === 3 ? eNode.nodeValue.length : eNode.childNodes.length;
+                        r.setEnd(eNode, Math.min(st.eo, maxE));
+                    }
+                } catch (_) {
+                    r.selectNodeContents(ve);
+                    r.collapse(false);
+                }
+                sel.addRange(r);
+            }
+            afterVisualMutation();
+            syncBlockStyleSelect();
+        } finally {
+            historyApplying = false;
+            visualHist.last = snapshotEditorState();
+        }
+    }
+
+    function undoVisualHistory() {
+        if (sourceMode) return;
+        if (!visualHist.undo.length) return;
+        const cur = snapshotEditorState() || visualHist.last;
+        if (cur) visualHist.redo.push(cur);
+        const prev = visualHist.undo.pop();
+        visualHist.lastCategory = "";
+        visualHist.forceBreak = false;
+        restoreEditorSnapshot(prev);
+    }
+
+    function redoVisualHistory() {
+        if (sourceMode) return;
+        if (!visualHist.redo.length) return;
+        const cur = snapshotEditorState() || visualHist.last;
+        if (cur) visualHist.undo.push(cur);
+        const next = visualHist.redo.pop();
+        visualHist.lastCategory = "";
+        visualHist.forceBreak = false;
+        restoreEditorSnapshot(next);
+    }
+
     function afterVisualMutation() {
         enableTaskCheckboxes($("#visualEditor"));
         syncVisualToSource(false);
         onFieldInput();
         if (previewOn) schedulePreview();
         saveVisualSelection();
+        recordHistoryAfterMutation(currentNativeInputCat);
     }
 
     function execVisual(cmd, value = null) {
@@ -1610,7 +1747,7 @@
         { id: "image", name: "图片", icon: "图", key: "image", keywords: ["image", "img", "pic", "tp", "tupian", "图片", "插图"], desc: "从本地选择并上传" },
     ];
 
-    const slashState = { active: false, tokenRange: null, topBlock: null, query: "", matches: [], activeIndex: 0 };
+    const slashState = { active: false, tokenRange: null, topBlock: null, query: "", matches: [], activeIndex: 0, preSnapshot: null, undoDepth: 0, _nextPreSnap: null, _nextUndoDepth: 0 };
 
     function closeSlashMenu() {
         slashState.active = false;
@@ -1619,6 +1756,8 @@
         slashState.query = "";
         slashState.matches = [];
         slashState.activeIndex = 0;
+        slashState.preSnapshot = null;
+        slashState.undoDepth = 0;
         const menu = $("#slashMenu");
         if (menu) menu.classList.add("hidden");
     }
@@ -1753,7 +1892,12 @@
         if (!matches.length) { closeSlashMenu(); return; }
 
         const prevId = slashState.active && slashState.matches[slashState.activeIndex] ? slashState.matches[slashState.activeIndex].id : null;
+        const wasActive = slashState.active;
         slashState.active = true;
+        if (!wasActive && slashState._nextPreSnap) {
+            slashState.preSnapshot = slashState._nextPreSnap;
+            slashState.undoDepth = slashState._nextUndoDepth || 0;
+        }
         slashState.tokenRange = token.tokenRange;
         slashState.topBlock = token.topBlock;
         slashState.query = token.query;
@@ -1916,8 +2060,17 @@
         const fresh = detectSlashToken();
         const rangeToDel = fresh ? fresh.tokenRange : (slashState.tokenRange || null);
         const blk = fresh ? fresh.topBlock : slashState.topBlock;
+        const preSnap = slashState.preSnapshot;
+        const undoDepth = slashState.undoDepth;
         closeSlashMenu();
         if (!rangeToDel) { restoreVisualSelection(); return; }
+
+        if (preSnap) {
+            visualHist.undo.length = Math.min(visualHist.undo.length, undoDepth);
+            visualHist.last = Object.assign({}, preSnap);
+            visualHist.lastCategory = "";
+            visualHist.forceBreak = true;
+        }
 
         rangeToDel.deleteContents();
         if (blk && blk.isConnected && !blk.textContent.replace(/\u00a0/g, "").trim() && !blk.querySelector("img,table,pre")) {
@@ -2593,12 +2746,38 @@
             afterVisualMutation();
         });
 
-        ve.addEventListener("input", () => { if (!syncingVisual) afterVisualMutation(); updateSlashMenu(); });
-        ve.addEventListener("change", (e) => {
-            if (e.target && e.target.matches('input[type="checkbox"]')) afterVisualMutation();
+        ve.addEventListener("input", (e) => {
+            const t = e.inputType || "";
+            currentNativeInputCat = t.startsWith("insertText") ? "text" : t.startsWith("deleteContent") ? "delete" : "";
+            try { if (!syncingVisual) afterVisualMutation(); } finally { currentNativeInputCat = ""; }
+            updateSlashMenu();
         });
-        ve.addEventListener("mouseup", saveVisualSelection);
+        ve.addEventListener("beforeinput", (e) => {
+            if (e.inputType === "historyUndo") { e.preventDefault(); undoVisualHistory(); }
+            else if (e.inputType === "historyRedo") { e.preventDefault(); redoVisualHistory(); }
+            else if (e.inputType === "insertText" && e.data === "/" && !slashState.active && !sourceMode) {
+                visualHist.forceBreak = true;
+                slashState._nextPreSnap = snapshotEditorState();
+                slashState._nextUndoDepth = visualHist.undo.length;
+            }
+        });
+        ve.addEventListener("change", (e) => {
+            if (e.target && e.target.matches('input[type="checkbox"]')) {
+                e.target.toggleAttribute("checked", e.target.checked);
+                visualHist.forceBreak = true;
+                afterVisualMutation();
+            }
+        });
+        ve.addEventListener("mouseup", () => { saveVisualSelection(); visualHist.forceBreak = true; });
         ve.addEventListener("keyup", saveVisualSelection);
+        document.addEventListener("keydown", (e) => {
+            if (sourceMode || !(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+            const ae = document.activeElement;
+            if (!ae || (ae.tagName !== "SELECT" && !(ae.id && ae.closest("#richToolbar") && ae.tagName === "BUTTON"))) return;
+            const key = e.key.toLowerCase();
+            if (key === "z" && !e.shiftKey) { e.preventDefault(); closeSlashMenu(); undoVisualHistory(); }
+            else if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); closeSlashMenu(); redoVisualHistory(); }
+        });
         document.addEventListener("selectionchange", () => {
             if (!sourceMode) saveVisualSelection();
             if (slashState.active) updateSlashMenu();
@@ -2649,6 +2828,21 @@
             }
         });
         ve.addEventListener("keydown", (e) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing) {
+                const key = e.key.toLowerCase();
+                if (key === "z" && !e.shiftKey) {
+                    e.preventDefault();
+                    closeSlashMenu();
+                    undoVisualHistory();
+                    return;
+                }
+                if (key === "y" || (key === "z" && e.shiftKey)) {
+                    e.preventDefault();
+                    closeSlashMenu();
+                    redoVisualHistory();
+                    return;
+                }
+            }
             if (slashState.active) {
                 if (e.isComposing || e.keyCode === 229) return;
                 if (e.key === "ArrowDown") {
