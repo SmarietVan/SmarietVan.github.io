@@ -1349,6 +1349,7 @@
             const pending = queue.find((q) => q.path === raw);
             if (pending) img.src = pending.previewUrl;
         });
+        if (typeof MdPreview !== "undefined") MdPreview.enhance(box);
     }
 
     function togglePreview() {

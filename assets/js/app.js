@@ -1096,6 +1096,7 @@ async function pagePost() {
         const sid = box.dataset.postId;
         const contentEl = document.getElementById("pdContent");
         loadApprovedComments(sid);
+        if (contentEl && typeof MdPreview !== "undefined") MdPreview.enhance(contentEl);
         if (contentEl) initPostImageLightbox(contentEl);
         injectPostPv(sid);
         return;

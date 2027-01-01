@@ -177,7 +177,8 @@
     <meta name="twitter:description" content="${esc(desc)}">
     <meta name="twitter:image" content="${esc(ogImg)}">
     <script type="application/ld+json">${ld}</script>
-    <link rel="stylesheet" href="/assets/css/qqzone.css?v=35">
+    <link rel="stylesheet" href="/assets/css/qqzone.css?v=40">
+    <link rel="stylesheet" href="/assets/css/md-preview.css?v=1">
 </head>
 <body data-page="post">
 ${staticTopbar()}
@@ -212,7 +213,8 @@ ${staticTopbar()}
 
 <script src="/assets/js/store.js?v=35"></script>
 <script src="/assets/js/qqzone.js?v=35"></script>
-<script src="/assets/js/app.js?v=38"></script>
+<script src="/assets/js/md-preview.js?v=1"></script>
+<script src="/assets/js/app.js?v=39"></script>
 </body>
 </html>
 `;
